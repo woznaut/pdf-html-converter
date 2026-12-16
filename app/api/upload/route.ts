@@ -40,10 +40,12 @@ export async function POST(req: NextRequest) {
     // Create job record in Redis
     await createJob(jobId, stored.url);
 
+    const baseUrl = new URL(req.url).origin;
+
     // Kick off parsing after the response is sent, keeping the function alive
     after(async () => {
       try {
-        const parseRes = await fetch(`/api/parse/${jobId}`, {
+        const parseRes = await fetch(`${baseUrl}/api/parse/${jobId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ options }),

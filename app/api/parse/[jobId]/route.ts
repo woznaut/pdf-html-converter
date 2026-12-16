@@ -297,9 +297,13 @@ export async function POST(
 
     // Kick off enrichment (fire-and-forget)
     if (options?.aiAltText !== false) {
+      const baseUrl = process.env.VERCEL_URL
+        ? `https://${process.env.VERCEL_URL}`
+        : new URL(req.url).origin;
+
       after(async () => {
         try {
-          const enrichRes = await fetch(`/api/enrich/${jobId}`, {
+          const enrichRes = await fetch(`${baseUrl}/api/enrich/${jobId}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ options }),
