@@ -119,13 +119,11 @@ async function parsePDF(
   jobId: string
 ): Promise<{ elements: DocumentElement[]; title: string; language: string; pages: number }> {
   // Dynamic import avoids issues with pdfjs worker in serverless environments
+  // Import the worker module first — it registers globalThis.pdfjsWorker,
+  // which pdf.js checks before trying to resolve a worker file path
+  await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-
-  // Point workerSrc at the bundled worker for Node.js environments
-  const { createRequire } = await import("module");
-  const path = await import("path");
-  const require = createRequire(path.join(process.cwd(), "package.json"));
-  (pdfjsLib as any).GlobalWorkerOptions.workerSrc = require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
+  (pdfjsLib as any).GlobalWorkerOptions.workerSrc = "";
 
   const loadingTask = (pdfjsLib as any).getDocument({ data: pdfBytes });
   const pdf = await loadingTask.promise;
