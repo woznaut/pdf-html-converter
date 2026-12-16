@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getJob, updateJob, setStage } from "@/lib/job-store";
+import type { DocumentElement } from "@/lib/schema";
 import type { WCAGIssue } from "@/lib/schema";
 
 export const runtime = "nodejs";
@@ -36,7 +37,17 @@ export async function POST(
     const body = await req.json() as {
       corrections?: Array<{ elementId: string; altText?: string; isDecorative?: boolean; headingLevel?: number }>;
       resolvedIssues?: WCAGIssue[];
+      elements?: DocumentElement[];
     };
+
+    // If the client sends the full corrected elements array, use it directly
+    if (body.elements && Array.isArray(body.elements)) {
+      await updateJob(jobId, {
+        document: { ...job.document, elements: body.elements },
+        issues: body.resolvedIssues ?? job.issues,
+      });
+      return NextResponse.json({ ok: true });
+    }
 
     let updatedElements = [...job.document.elements];
 

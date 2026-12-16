@@ -12,14 +12,83 @@ const SEV = {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+function AltTextEditor({
+  elementId,
+  initialText,
+  onResolve,
+}: {
+  elementId: string;
+  initialText: string;
+  onResolve: (elementId: string, altText: string) => void;
+}) {
+  const [text, setText] = useState(initialText);
+
+  return (
+    <div style={{ marginTop: 12 }}>
+      <label
+        htmlFor={`alt-${elementId}`}
+        style={{
+          fontFamily: "'Roboto', sans-serif",
+          fontSize: 12,
+          fontWeight: 700,
+          color: "#182B49",
+          display: "block",
+          marginBottom: 6,
+        }}
+      >
+        Enter alt text for this image:
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input
+          id={`alt-${elementId}`}
+          type="text"
+          placeholder="Describe the image for screen reader users…"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          style={{
+            flex: 1,
+            padding: "8px 12px",
+            fontFamily: "'Roboto', sans-serif",
+            fontSize: 13,
+            border: "1px solid #767676",
+            borderRadius: 4,
+          }}
+        />
+        <button
+          disabled={!text.trim()}
+          style={{
+            background: text.trim() ? "#6E963B" : "#E5E5E5",
+            color: text.trim() ? "#FFFFFF" : "#767676",
+            border: "none",
+            borderRadius: 4,
+            padding: "8px 14px",
+            fontFamily: "'Roboto', sans-serif",
+            fontSize: 13,
+            fontWeight: 700,
+            cursor: text.trim() ? "pointer" : "not-allowed",
+            whiteSpace: "nowrap",
+          }}
+          onClick={() => {
+            if (text.trim()) onResolve(elementId, text.trim());
+          }}
+        >
+          Mark resolved
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function IssuesTab({
   issues,
   elements,
   onAltTextUpdate,
+  onAutoFix,
 }: {
   issues: WCAGIssue[];
   elements: DocumentElement[];
   onAltTextUpdate: (elementId: string, altText: string) => void;
+  onAutoFix: (issueId: string) => void;
 }) {
   if (issues.length === 0) {
     return (
@@ -115,68 +184,36 @@ function IssuesTab({
               </p>
             )}
 
+            {/* Auto-fix button for heading level issues */}
+            {issue.severity === "error" && issue.wcag_criterion === "1.3.1" && (
+              <button
+                onClick={() => onAutoFix(issue.id)}
+                style={{
+                  background: "#00629B",
+                  color: "#FFFFFF",
+                  border: "none",
+                  borderRadius: 4,
+                  padding: "8px 16px",
+                  fontFamily: "'Roboto', sans-serif",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Auto-fix heading level
+              </button>
+            )}
+
             {/* Inline alt text editor for missing alt text issues */}
             {issue.severity === "error" &&
               issue.wcag_criterion === "1.1.1" &&
               relatedEl &&
               relatedEl.type === "image" && (
-                <div style={{ marginTop: 12 }}>
-                  <label
-                    htmlFor={`alt-${relatedEl.id}`}
-                    style={{
-                      fontFamily: "'Roboto', sans-serif",
-                      fontSize: 12,
-                      fontWeight: 700,
-                      color: "#182B49",
-                      display: "block",
-                      marginBottom: 6,
-                    }}
-                  >
-                    Enter alt text for this image:
-                  </label>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <input
-                      id={`alt-${relatedEl.id}`}
-                      type="text"
-                      placeholder="Describe the image for screen reader users…"
-                      defaultValue={(relatedEl as ImageElement).alt_text}
-                      style={{
-                        flex: 1,
-                        padding: "8px 12px",
-                        fontFamily: "'Roboto', sans-serif",
-                        fontSize: 13,
-                        border: "1px solid #767676",
-                        borderRadius: 4,
-                      }}
-                      onChange={(e) =>
-                        onAltTextUpdate(relatedEl.id, e.target.value)
-                      }
-                    />
-                    <button
-                      style={{
-                        background: "#6E963B",
-                        color: "#FFFFFF",
-                        border: "none",
-                        borderRadius: 4,
-                        padding: "8px 14px",
-                        fontFamily: "'Roboto', sans-serif",
-                        fontSize: 13,
-                        fontWeight: 700,
-                        cursor: "pointer",
-                        whiteSpace: "nowrap",
-                      }}
-                      onClick={() => {
-                        const input = document.getElementById(
-                          `alt-${relatedEl.id}`
-                        ) as HTMLInputElement;
-                        if (input?.value)
-                          onAltTextUpdate(relatedEl.id, input.value);
-                      }}
-                    >
-                      Mark resolved
-                    </button>
-                  </div>
-                </div>
+                <AltTextEditor
+                  elementId={relatedEl.id}
+                  initialText={(relatedEl as ImageElement).alt_text}
+                  onResolve={onAltTextUpdate}
+                />
               )}
           </div>
         );
@@ -353,6 +390,9 @@ interface ReviewPanelProps {
 
 export default function ReviewPanel({ job }: ReviewPanelProps) {
   const [issues, setIssues] = useState<WCAGIssue[]>(job.issues);
+  const [elements, setElements] = useState<DocumentElement[]>(
+    job.document?.elements ?? []
+  );
   const [activeTab, setActiveTab] = useState<"issues" | "elements" | "json">(
     "issues"
   );
@@ -360,15 +400,50 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
   const doc = job.document;
 
   function handleAltTextUpdate(elementId: string, altText: string) {
-    // Resolve 1.1.1 error for this element if alt text provided
-    if (altText.trim()) {
-      setIssues((prev) =>
-        prev.filter(
-          (i) =>
-            !(i.element_id === elementId && i.wcag_criterion === "1.1.1")
+    setElements((prev) =>
+      prev.map((el) =>
+        el.id === elementId && el.type === "image"
+          ? { ...el, alt_text: altText, alt_text_source: "human_reviewed" as const }
+          : el
+      )
+    );
+    setIssues((prev) =>
+      prev.filter(
+        (i) =>
+          !(i.element_id === elementId && i.wcag_criterion === "1.1.1")
+      )
+    );
+  }
+
+  function handleAutoFix(issueId: string) {
+    const issue = issues.find((i) => i.id === issueId);
+    if (!issue || !issue.element_id) return;
+
+    if (issue.message.includes("Heading level skips")) {
+      // Parse "skips from hX to hY" from the message
+      const match = issue.message.match(/skips from h(\d+) to h(\d+)/);
+      if (match) {
+        const prevLevel = parseInt(match[1], 10);
+        const fixedLevel = prevLevel + 1;
+        setElements((prev) =>
+          prev.map((el) =>
+            el.id === issue.element_id && el.type === "heading"
+              ? { ...el, level: fixedLevel, level_confidence: 1.0 }
+              : el
+          )
+        );
+      }
+    } else if (issue.message.includes("starts with h")) {
+      setElements((prev) =>
+        prev.map((el) =>
+          el.id === issue.element_id && el.type === "heading"
+            ? { ...el, level: 1, level_confidence: 1.0 }
+            : el
         )
       );
     }
+
+    setIssues((prev) => prev.filter((i) => i.id !== issueId));
   }
 
   async function handleProceed() {
@@ -378,7 +453,7 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
       const res = await fetch(`/api/review/${job.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resolvedIssues: issues }),
+        body: JSON.stringify({ resolvedIssues: issues, elements }),
       });
       if (!res.ok) throw new Error("Failed to save review");
 
@@ -543,12 +618,13 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
         {activeTab === "issues" && doc && (
           <IssuesTab
             issues={issues}
-            elements={doc.elements}
+            elements={elements}
             onAltTextUpdate={handleAltTextUpdate}
+            onAutoFix={handleAutoFix}
           />
         )}
         {activeTab === "elements" && doc && (
-          <ElementsTab elements={doc.elements} />
+          <ElementsTab elements={elements} />
         )}
         {activeTab === "json" && <JSONTab document={doc} />}
       </div>
