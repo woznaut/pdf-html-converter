@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { Job } from "@/lib/schema";
 
 interface ExportPanelProps {
@@ -8,6 +9,35 @@ interface ExportPanelProps {
 
 export default function ExportPanel({ job }: ExportPanelProps) {
   const doc = job.document;
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadPreview() {
+      try {
+        const res = await fetch(`/api/preview/${job.id}`);
+        if (!res.ok) throw new Error("Preview could not be loaded.");
+        const html = await res.text();
+        if (active) {
+          setPreviewHtml(html);
+          setPreviewError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setPreviewError(
+            err instanceof Error ? err.message : "Preview could not be loaded."
+          );
+        }
+      }
+    }
+
+    loadPreview();
+    return () => {
+      active = false;
+    };
+  }, [job.id]);
 
   const wcagScores = [
     { principle: "Perceivable",    score: 100, criterion: "1.x" },
@@ -54,9 +84,15 @@ export default function ExportPanel({ job }: ExportPanelProps) {
         >
           Generated HTML preview
         </h2>
-        <iframe
-          src={`/api/preview/${job.id}`}
-          title="Preview of the generated accessible HTML"
+        {previewError ? (
+          <p role="alert" style={{ color: "#C0392B", margin: 0 }}>
+            {previewError}
+          </p>
+        ) : previewHtml ? (
+          <iframe
+            srcDoc={previewHtml}
+            sandbox=""
+            title="Preview of the generated accessible HTML"
           style={{
             width: "100%",
             height: "min(80vh, 720px)",
@@ -64,7 +100,12 @@ export default function ExportPanel({ job }: ExportPanelProps) {
             borderRadius: 6,
             background: "#FFFFFF",
           }}
-        />
+          />
+        ) : (
+          <p role="status" style={{ color: "#767676", margin: 0 }}>
+            Loading preview…
+          </p>
+        )}
       </section>
 
       {/* WCAG scores */}

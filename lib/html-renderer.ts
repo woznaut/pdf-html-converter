@@ -46,14 +46,14 @@ function renderParagraph(el: ParagraphElement): string {
   return `<p>${escapeHTML(el.text)}</p>`;
 }
 
-function renderImage(el: ImageElement, jobId: string): string {
+function renderImage(el: ImageElement): string {
   if (el.is_decorative) {
     // Decorative images: empty alt, role="presentation"
-    const src = `assets/${el.asset_ref}`;
+    const src = el.image_url ?? `/api/files/${el.asset_ref}`;
     return `<img src="${escapeHTML(src)}" alt="" role="presentation" aria-hidden="true">`;
   }
 
-  const src = `assets/${el.asset_ref}`;
+  const src = el.image_url ?? `/api/files/${el.asset_ref}`;
   const alt = el.alt_text
     ? escapeHTML(el.alt_text)
     : ""; // Missing alt — surfaces as WCAG error
@@ -116,11 +116,11 @@ function renderList(el: ListElement): string {
   return `<${tag}>${items}\n  </${tag}>`;
 }
 
-function renderElement(el: DocumentElement, jobId: string): string {
+function renderElement(el: DocumentElement): string {
   switch (el.type) {
     case "heading":    return renderHeading(el);
     case "paragraph":  return renderParagraph(el);
-    case "image":      return renderImage(el, jobId);
+    case "image":      return renderImage(el);
     case "table":      return renderTable(el);
     case "list":       return renderList(el);
     case "decorative": return ""; // No output for decorative elements
@@ -140,7 +140,7 @@ export function renderToHTML(
   );
 
   const bodyContent = sorted
-    .map((el) => `  ${renderElement(el, doc.id)}`)
+    .map((el) => `  ${renderElement(el)}`)
     .filter(Boolean)
     .join("\n\n");
 
