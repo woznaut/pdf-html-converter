@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export default function UploadZone() {
@@ -16,24 +16,29 @@ export default function UploadZone() {
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
-  const handleFile = useCallback((f: File | null) => {
+  const handleFile = useCallback((selectedFile: File | null) => {
     setError(null);
-    if (!f) return;
-    if (f.type !== "application/pdf") {
+    if (!selectedFile) return;
+    if (selectedFile.type !== "application/pdf") {
       setError("Only PDF files are supported.");
       return;
     }
-    if (f.size > 50 * 1024 * 1024) {
-      setError("File size must be 50 MB or less.");
+    if (selectedFile.size > 50 * 1024 * 1024) {
+      setError("The file must be 50 MB or less.");
       return;
     }
-    setFile(f);
+    setFile(selectedFile);
   }, []);
+
+  const describedBy = ["upload-help", error ? "upload-error" : null]
+    .filter(Boolean)
+    .join(" ");
 
   async function handleSubmit() {
     if (!file) return;
     setUploading(true);
     setError(null);
+
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -58,278 +63,119 @@ export default function UploadZone() {
   }
 
   return (
-    <div style={{ maxWidth: 660, margin: "0 auto" }}>
-      {/* Page title */}
-      <h1
-        style={{
-          fontFamily: "'Teko', sans-serif",
-          fontSize: 36,
-          fontWeight: 700,
-          color: "#182B49",
-          letterSpacing: 0.5,
-          marginBottom: 8,
-        }}
-      >
-        PDF ACCESSIBILITY CONVERTER
-      </h1>
-      <p
-        style={{
-          fontFamily: "'Roboto', sans-serif",
-          color: "#767676",
-          marginBottom: 28,
-          fontSize: 15,
-          lineHeight: 1.6,
-        }}
-      >
-        Upload a PDF to extract its layout, text, and images — then produce a
-        WCAG&nbsp;2.1&nbsp;AA conformant web page ready for publishing.
+    <form onSubmit={handleSubmit} noValidate>
+      <h1 className="page-title">PDF Accessibility Converter</h1>
+      <p className="lede">
+        Upload a PDF to extract its text, structure, and images. The result is
+        a semantic HTML page designed to support WCAG 2.1 AA, with an
+        accessibility review before export.
       </p>
 
-      {/* Drop zone */}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label="Drop zone — drag and drop a PDF here, or press Enter to browse files"
-        aria-describedby={error ? "upload-error" : undefined}
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            inputRef.current?.click();
-          }
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragOver(false);
-          handleFile(e.dataTransfer.files[0] ?? null);
-        }}
-        style={{
-          border: `2px dashed ${
-            dragOver ? "#00629B" : file ? "#6E963B" : "#aaa"
-          }`,
-          borderRadius: 8,
-          padding: "52px 24px",
-          textAlign: "center",
-          cursor: "pointer",
-          background: dragOver ? "#EBF4FB" : file ? "#F0F8EC" : "#FAFAFA",
-          transition: "all 0.2s",
-        }}
-      >
-        <input
-          ref={inputRef}
-          type="file"
-          accept="application/pdf"
-          aria-hidden="true"
-          tabIndex={-1}
-          style={{ display: "none" }}
-          onChange={(e) => handleFile(e.target.files?.[0] ?? null)}
-        />
-
-        {file ? (
-          <>
-            <div style={{ fontSize: 44, marginBottom: 10 }} aria-hidden="true">
-              📄
-            </div>
-            <div
-              style={{
-                fontFamily: "'Roboto', sans-serif",
-                fontWeight: 700,
-                color: "#6E963B",
-                fontSize: 16,
-              }}
-            >
-              {file.name}
-            </div>
-            <div
-              style={{
-                color: "#767676",
-                fontSize: 13,
-                marginTop: 6,
-              }}
-            >
-              {(file.size / 1024).toFixed(1)} KB&nbsp;·&nbsp;
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFile(null);
-                }}
-                aria-label="Remove selected file"
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: "#00629B",
-                  cursor: "pointer",
-                  fontSize: 13,
-                  textDecoration: "underline",
-                  padding: 0,
-                }}
-              >
-                Remove
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div style={{ fontSize: 44, marginBottom: 14 }} aria-hidden="true">
-              📎
-            </div>
-            <div
-              style={{
-                fontFamily: "'Roboto', sans-serif",
-                fontSize: 17,
-                color: "#212121",
-                fontWeight: 500,
-              }}
-            >
-              Drag &amp; drop your PDF here
-            </div>
-            <div style={{ color: "#767676", fontSize: 14, marginTop: 6 }}>
-              or press <kbd style={{ background: "#e5e5e5", padding: "2px 6px", borderRadius: 3, fontSize: 12 }}>Enter</kbd> to browse
-            </div>
-            <div style={{ color: "#767676", fontSize: 12, marginTop: 12 }}>
-              Maximum file size: 50 MB
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Error */}
       {error && (
-        <div
-          id="upload-error"
-          role="alert"
-          style={{
-            background: "#FDEDEC",
-            border: "1px solid #C0392B44",
-            borderLeft: "4px solid #C0392B",
-            borderRadius: 6,
-            padding: "12px 16px",
-            marginTop: 16,
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 14,
-            color: "#C0392B",
-          }}
-        >
+        <div id="upload-error" role="alert" className="alert alert--error">
           {error}
         </div>
       )}
 
-      {/* Options */}
-      <fieldset
-        style={{
-          marginTop: 24,
-          padding: 20,
-          background: "#F5F0E6",
-          borderRadius: 8,
-          border: "1px solid #e0d9cc",
+      <section
+        className="dropzone"
+        data-dragover={dragOver}
+        data-selected={Boolean(file)}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragOver(false);
+          handleFile(event.dataTransfer.files[0] ?? null);
         }}
       >
-        <legend
-          style={{
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 13,
-            fontWeight: 700,
-            color: "#182B49",
-            textTransform: "uppercase",
-            letterSpacing: 0.5,
-            padding: "0 4px",
-          }}
-        >
-          Processing Options
-        </legend>
+        <input
+          ref={inputRef}
+          id="pdf-file"
+          type="file"
+          accept="application/pdf"
+          className="file-input"
+          aria-describedby={describedBy}
+          onChange={(event) => handleFile(event.target.files?.[0] ?? null)}
+        />
+        <label htmlFor="pdf-file" className="file-label">
+          Choose a PDF file
+        </label>
+        <h2 className="dropzone-title">Drag and drop a PDF into this box</h2>
+        <p id="upload-help" className="dropzone-help">
+          PDF files up to 50 MB are supported.
+        </p>
 
+        {file && (
+          <p className="selected-file">
+            <span className="selected-file-name">
+              {file.name} ({(file.size / 1024).toFixed(1)} KB)
+            </span>{" "}
+            <button
+              type="button"
+              className="button-link"
+              onClick={(event) => {
+                event.preventDefault();
+                setFile(null);
+                if (inputRef.current) inputRef.current.value = "";
+              }}
+            >
+              Remove selected file
+            </button>
+          </p>
+        )}
+      </section>
+
+      <fieldset className="option-group">
+        <legend className="option-legend">Processing options</legend>
         {(
           [
             {
               key: "aiAltText" as const,
-              label: "AI-generate alt text for images",
-              hint: "Uses Claude Vision API — recommended for all images lacking existing alt text",
+              label: "Generate alt text for images",
+              hint: "Uses vision AI for images that lack existing alt text.",
             },
             {
               key: "inferHeadings" as const,
-              label: "Infer heading hierarchy from font size",
-              hint: "Analyses font weight and size to assign h1–h6 levels",
+              label: "Infer heading hierarchy from text size",
+              hint: "Assigns h1 through h6 levels from document formatting.",
             },
             {
               key: "wcagAudit" as const,
-              label: "Run automated WCAG 2.1 AA audit on output",
-              hint: "Uses axe-core to surface remaining issues before export",
+              label: "Run automated WCAG 2.1 AA checks",
+              hint: "Uses axe-core to surface issues before export.",
             },
           ] as const
         ).map(({ key, label, hint }) => (
-          <label
-            key={key}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 12,
-              marginBottom: 14,
-              cursor: "pointer",
-            }}
-          >
+          <label key={key} className="option-item">
             <input
               type="checkbox"
+              className="option-input"
               checked={options[key]}
-              onChange={(e) =>
-                setOptions((prev) => ({ ...prev, [key]: e.target.checked }))
+              onChange={(event) =>
+                setOptions((prev) => ({ ...prev, [key]: event.target.checked }))
               }
-              style={{ accentColor: "#00629B", width: 16, height: 16, marginTop: 2, flexShrink: 0 }}
             />
             <span>
-              <span
-                style={{
-                  fontFamily: "'Roboto', sans-serif",
-                  fontSize: 14,
-                  color: "#212121",
-                  display: "block",
-                }}
-              >
-                {label}
-              </span>
-              <span
-                style={{
-                  fontFamily: "'Roboto', sans-serif",
-                  fontSize: 12,
-                  color: "#767676",
-                  marginTop: 2,
-                  display: "block",
-                }}
-              >
-                {hint}
-              </span>
+              <span className="option-label">{label}</span>
+              <span className="option-help">{hint}</span>
             </span>
           </label>
         ))}
       </fieldset>
 
-      {/* Submit */}
-      <div style={{ marginTop: 28, textAlign: "right" }}>
+      <div className="form-actions form-actions--end">
         <button
-          onClick={handleSubmit}
+          type="submit"
+          className="button button-primary"
           disabled={!file || uploading}
-          aria-disabled={!file || uploading}
-          style={{
-            background: file && !uploading ? "#00629B" : "#E5E5E5",
-            color: file && !uploading ? "#FFFFFF" : "#767676",
-            border: "none",
-            borderRadius: 4,
-            padding: "13px 36px",
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 15,
-            fontWeight: 700,
-            cursor: file && !uploading ? "pointer" : "not-allowed",
-            transition: "background 0.2s",
-            minWidth: 180,
-          }}
         >
-          {uploading ? "Uploading…" : "Begin Conversion →"}
+          {uploading ? "Uploading" : "Begin conversion"}
         </button>
       </div>
-    </div>
+    </form>
   );
 }

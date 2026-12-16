@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getJob, updateJob, setStage } from "@/lib/job-store";
+import { getJob, updateJob } from "@/lib/job-store";
 import type { DocumentElement } from "@/lib/schema";
 import type { WCAGIssue } from "@/lib/schema";
 
@@ -49,7 +49,7 @@ export async function POST(
       return NextResponse.json({ ok: true });
     }
 
-    let updatedElements = [...job.document.elements];
+    const updatedElements = [...job.document.elements];
 
     // Apply alt text / heading level corrections from review UI
     if (body.corrections) {

@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getAIModel } from "@/lib/ai";
 import { getJob, updateJob, setStage } from "@/lib/job-store";
-import { list } from "@vercel/blob";
 import { auditDocument } from "@/lib/audit";
 import type { ImageElement } from "@/lib/schema";
 

@@ -1,16 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Job, DocumentElement, WCAGIssue, ImageElement } from "@/lib/schema";
-
-// ─── Severity styles ──────────────────────────────────────────────────────────
-const SEV = {
-  error:   { color: "#C0392B", bg: "#FDEDEC", border: "#C0392B44" },
-  warning: { color: "#C69214", bg: "#FEF9EC", border: "#C6921444" },
-  info:    { color: "#00629B", bg: "#EBF4FB", border: "#00629B44" },
-};
-
-// ─── Sub-components ───────────────────────────────────────────────────────────
 
 function AltTextEditor({
   elementId,
@@ -28,85 +19,48 @@ function AltTextEditor({
   const [text, setText] = useState(initialText);
 
   return (
-    <div style={{ marginTop: 12 }}>
+    <div>
       {imageUrl ? (
         <img
           src={imageUrl}
-          alt=""
+          alt="Preview of the image that requires alternative text"
+          width={240}
+          height={180}
           style={{
             maxWidth: 240,
             maxHeight: 180,
             objectFit: "contain",
-            border: "1px solid #E5E5E5",
-            borderRadius: 4,
+            border: "1px solid var(--line)",
+            borderRadius: "var(--radius)",
             marginBottom: 10,
             display: "block",
           }}
         />
       ) : (
-        <div
-          style={{
-            background: "#F5F0E6",
-            border: "1px solid #e0d9cc",
-            borderLeft: "3px solid #C69214",
-            borderRadius: 4,
-            padding: "10px 14px",
-            marginBottom: 10,
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 12,
-            color: "#767676",
-            lineHeight: 1.5,
-          }}
-        >
-          No preview available — this image could not be extracted from the
-          PDF. It may be decorative (a border, background, or divider), or
-          it may use a format the extractor could not decode. If it conveys
-          information, write alt text below. Otherwise, mark it decorative.
+        <div className="alert alert--warning" style={{ fontSize: "0.875rem" }}>
+          No preview is available because this image could not be extracted. It
+          may be decorative, or it may be in a format the extractor cannot
+          decode. If it conveys information, enter alt text. Otherwise, mark it
+          decorative.
         </div>
       )}
-      <label
-        htmlFor={`alt-${elementId}`}
-        style={{
-          fontFamily: "'Roboto', sans-serif",
-          fontSize: 12,
-          fontWeight: 700,
-          color: "#182B49",
-          display: "block",
-          marginBottom: 6,
-        }}
-      >
-        Enter alt text for this image:
+
+      <label htmlFor={`alt-${elementId}`} className="option-label">
+        Enter alt text for this image
       </label>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="issue-actions">
         <input
           id={`alt-${elementId}`}
           type="text"
-          placeholder="Describe the image for screen reader users…"
+          className="form-control"
+          placeholder="Describe the image for screen reader users"
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          style={{
-            flex: 1,
-            padding: "8px 12px",
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 13,
-            border: "1px solid #767676",
-            borderRadius: 4,
-          }}
+          onChange={(event) => setText(event.target.value)}
         />
         <button
+          type="button"
+          className="button button-success"
           disabled={!text.trim()}
-          style={{
-            background: text.trim() ? "#6E963B" : "#E5E5E5",
-            color: text.trim() ? "#FFFFFF" : "#767676",
-            border: "none",
-            borderRadius: 4,
-            padding: "8px 14px",
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 13,
-            fontWeight: 700,
-            cursor: text.trim() ? "pointer" : "not-allowed",
-            whiteSpace: "nowrap",
-          }}
           onClick={() => {
             if (text.trim()) onResolve(elementId, text.trim());
           }}
@@ -114,17 +68,8 @@ function AltTextEditor({
           Mark resolved
         </button>
         <button
-          style={{
-            background: "none",
-            border: "1px solid #767676",
-            borderRadius: 4,
-            padding: "8px 14px",
-            fontFamily: "'Roboto', sans-serif",
-            fontSize: 13,
-            color: "#767676",
-            cursor: "pointer",
-            whiteSpace: "nowrap",
-          }}
+          type="button"
+          className="button button-neutral"
           onClick={() => onMarkDecorative(elementId)}
         >
           Mark as decorative
@@ -149,119 +94,46 @@ function IssuesTab({
 }) {
   if (issues.length === 0) {
     return (
-      <p
-        style={{
-          fontFamily: "'Roboto', sans-serif",
-          color: "#6E963B",
-          textAlign: "center",
-          padding: "24px 0",
-          fontWeight: 700,
-        }}
-      >
-        ✓ No issues found — ready to export
-      </p>
+      <div className="alert alert--success">
+        No issues found. The output is ready to export.
+      </div>
     );
   }
 
   return (
     <div>
       {issues.map((issue) => {
-        const s = SEV[issue.severity];
-        const relatedEl = elements.find((e) => e.id === issue.element_id);
+        const relatedEl = elements.find((el) => el.id === issue.element_id);
 
         return (
-          <div
+          <article
             key={issue.id}
-            style={{
-              background: s.bg,
-              border: `1px solid ${s.border}`,
-              borderLeft: `4px solid ${s.color}`,
-              borderRadius: 6,
-              padding: 16,
-              marginBottom: 14,
-            }}
+            className={`issue-card${
+              issue.severity === "error" ? " issue-card--error" : issue.severity === "warning" ? " issue-card--warning" : ""
+            }`}
           >
-            <div
-              style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}
-            >
-              <span
-                style={{
-                  fontFamily: "'Roboto', sans-serif",
-                  fontSize: 11,
-                  fontWeight: 700,
-                  color: s.color,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
-                }}
-              >
-                {issue.severity}
-              </span>
-              <code
-                style={{
-                  fontFamily: "monospace",
-                  fontSize: 12,
-                  color: "#767676",
-                  background: "#00000010",
-                  padding: "1px 6px",
-                  borderRadius: 3,
-                }}
-              >
-                WCAG {issue.wcag_criterion}
-              </code>
-              <span
-                style={{
-                  fontFamily: "'Roboto', sans-serif",
-                  fontSize: 12,
-                  color: "#767676",
-                }}
-              >
-                {issue.wcag_criterion_name}
-              </span>
+            <div className="issue-meta">
+              <span className="issue-severity">{issue.severity}</span>
+              <code className="issue-code">WCAG {issue.wcag_criterion}</code>
+              <span>{issue.wcag_criterion_name}</span>
             </div>
-            <p
-              style={{
-                fontFamily: "'Roboto', sans-serif",
-                fontSize: 14,
-                color: "#212121",
-                margin: "0 0 8px",
-              }}
-            >
-              {issue.message}
-            </p>
+            <p className="issue-message">{issue.message}</p>
             {issue.remediation && (
-              <p
-                style={{
-                  fontFamily: "'Roboto', sans-serif",
-                  fontSize: 12,
-                  color: "#767676",
-                  margin: "0 0 12px",
-                }}
-              >
+              <p className="issue-remediation">
                 <em>Remediation: {issue.remediation}</em>
               </p>
             )}
 
-            {/* Auto-fix button for heading level issues */}
             {issue.severity === "error" && issue.wcag_criterion === "1.3.1" && (
               <button
+                type="button"
+                className="button button-primary"
                 onClick={() => onAutoFix(issue.id)}
-                style={{
-                  background: "#00629B",
-                  color: "#FFFFFF",
-                  border: "none",
-                  borderRadius: 4,
-                  padding: "8px 16px",
-                  fontFamily: "'Roboto', sans-serif",
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
               >
                 Auto-fix heading level
               </button>
             )}
 
-            {/* Inline alt text editor for missing alt text issues */}
             {issue.severity === "error" &&
               issue.wcag_criterion === "1.1.1" &&
               relatedEl &&
@@ -274,7 +146,7 @@ function IssuesTab({
                   onMarkDecorative={onMarkDecorative}
                 />
               )}
-          </div>
+          </article>
         );
       })}
     </div>
@@ -283,135 +155,49 @@ function IssuesTab({
 
 function ElementsTab({ elements }: { elements: DocumentElement[] }) {
   return (
-    <div style={{ overflowX: "auto" }}>
-      <table
-        style={{
-          width: "100%",
-          borderCollapse: "collapse",
-          fontFamily: "'Roboto', sans-serif",
-          fontSize: 13,
-        }}
-      >
+    <div className="table-scroll">
+      <table className="table">
+        <caption className="visually-hidden">Extracted document elements</caption>
         <thead>
-          <tr style={{ background: "#182B49" }}>
-            {["ID", "Type", "Content / Alt Text", "Source", "Order", "Page"].map(
-              (h) => (
-                <th
-                  key={h}
-                  scope="col"
-                  style={{
-                    color: "#FFFFFF",
-                    padding: "10px 12px",
-                    textAlign: "left",
-                    fontWeight: 600,
-                    fontSize: 12,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {h}
+          <tr>
+            {["ID", "Type", "Content / alt text", "Source", "Order", "Page"].map(
+              (heading) => (
+                <th key={heading} scope="col">
+                  {heading}
                 </th>
               )
             )}
           </tr>
         </thead>
         <tbody>
-          {elements.map((el, i) => {
+          {elements.map((element) => {
             const content =
-              el.type === "heading" || el.type === "paragraph"
-                ? el.text
-                : el.type === "image"
-                ? el.alt_text || "⚠ Missing"
-                : el.type === "table"
-                ? el.caption || `Table (${el.rows.length} rows)`
-                : el.type === "list"
-                ? `List (${el.items.length} items)`
+              element.type === "heading" || element.type === "paragraph"
+                ? element.text
+                : element.type === "image"
+                ? element.alt_text || "Missing"
+                : element.type === "table"
+                ? element.caption || `Table (${element.rows.length} rows)`
+                : element.type === "list"
+                ? `List (${element.items.length} items)`
                 : "Decorative";
 
             const source =
-              el.type === "image" ? el.alt_text_source : undefined;
-
-            const typeColors: Record<string, { bg: string; color: string }> = {
-              heading:    { bg: "#EBF4FB", color: "#00629B" },
-              image:      { bg: "#FEF9EC", color: "#C69214" },
-              table:      { bg: "#F0F8EC", color: "#6E963B" },
-              list:       { bg: "#F5F0E6", color: "#182B49" },
-              paragraph:  { bg: "#F8F8F8", color: "#767676" },
-              decorative: { bg: "#F8F8F8", color: "#767676" },
-            };
-            const tc = typeColors[el.type] ?? { bg: "#F8F8F8", color: "#767676" };
+              element.type === "image" ? element.alt_text_source : undefined;
 
             return (
-              <tr
-                key={el.id}
-                style={{
-                  background: i % 2 === 0 ? "#FFFFFF" : "#F8F8F8",
-                  borderBottom: "1px solid #E5E5E5",
-                }}
-              >
-                <td
-                  style={{
-                    padding: "9px 12px",
-                    fontFamily: "monospace",
-                    fontSize: 12,
-                    color: "#00629B",
-                  }}
-                >
-                  {el.id}
-                </td>
-                <td style={{ padding: "9px 12px" }}>
-                  <span
-                    style={{
-                      background: tc.bg,
-                      color: tc.color,
-                      padding: "2px 8px",
-                      borderRadius: 4,
-                      fontSize: 11,
-                      fontWeight: 700,
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    {el.type}
-                    {el.type === "heading" ? ` (h${el.level})` : ""}
+              <tr key={element.id}>
+                <td className="inline-code">{element.id}</td>
+                <td>
+                  <span className="type-badge">
+                    {element.type}
+                    {element.type === "heading" ? ` (h${element.level})` : ""}
                   </span>
                 </td>
-                <td
-                  style={{
-                    padding: "9px 12px",
-                    maxWidth: 260,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    color:
-                      el.type === "image" && !el.alt_text
-                        ? "#C0392B"
-                        : "#212121",
-                  }}
-                  title={content}
-                >
-                  {content}
-                </td>
-                <td
-                  style={{
-                    padding: "9px 12px",
-                    fontSize: 12,
-                    color:
-                      source === "ai_generated"
-                        ? "#00629B"
-                        : source === "missing"
-                        ? "#C0392B"
-                        : source === "human_reviewed"
-                        ? "#6E963B"
-                        : "#767676",
-                  }}
-                >
-                  {source ? source.replace(/_/g, " ") : "—"}
-                </td>
-                <td style={{ padding: "9px 12px", color: "#767676" }}>
-                  {el.reading_order}
-                </td>
-                <td style={{ padding: "9px 12px", color: "#767676" }}>
-                  {el.page}
-                </td>
+                <td title={content}>{content}</td>
+                <td>{source ? source.replace(/_/g, " ") : "-"}</td>
+                <td>{element.reading_order}</td>
+                <td>{element.page}</td>
               </tr>
             );
           })}
@@ -425,14 +211,11 @@ function JSONTab({ document }: { document: Job["document"] }) {
   return (
     <pre
       style={{
-        fontFamily: "monospace",
-        fontSize: 12,
-        color: "#212121",
         margin: 0,
         maxHeight: 380,
         overflowY: "auto",
         lineHeight: 1.6,
-        background: "#FAFAFA",
+        background: "var(--canvas)",
         padding: 16,
       }}
     >
@@ -441,7 +224,7 @@ function JSONTab({ document }: { document: Job["document"] }) {
   );
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
+type ReviewTab = "issues" | "elements" | "json";
 
 export default function ReviewPanel({
   job,
@@ -454,83 +237,83 @@ export default function ReviewPanel({
   const [elements, setElements] = useState<DocumentElement[]>(
     job.document?.elements ?? []
   );
-  const [activeTab, setActiveTab] = useState<"issues" | "elements" | "json">(
-    "issues"
-  );
+  const [activeTab, setActiveTab] = useState<ReviewTab>("issues");
   const [saving, setSaving] = useState(false);
+  const tabRefs = useRef<Record<ReviewTab, HTMLButtonElement | null>>({
+    issues: null,
+    elements: null,
+    json: null,
+  });
   const doc = job.document;
 
   function handleAltTextUpdate(elementId: string, altText: string) {
     setElements((prev) =>
-      prev.map((el) =>
-        el.id === elementId && el.type === "image"
-          ? { ...el, alt_text: altText, alt_text_source: "human_reviewed" as const }
-          : el
+      prev.map((element) =>
+        element.id === elementId && element.type === "image"
+          ? { ...element, alt_text: altText, alt_text_source: "human_reviewed" as const }
+          : element
       )
     );
     setIssues((prev) =>
       prev.filter(
-        (i) =>
-          !(i.element_id === elementId && i.wcag_criterion === "1.1.1")
+        (issue) => !(issue.element_id === elementId && issue.wcag_criterion === "1.1.1")
       )
     );
   }
 
   function handleMarkDecorative(elementId: string) {
     setElements((prev) =>
-      prev.map((el) =>
-        el.id === elementId && el.type === "image"
+      prev.map((element) =>
+        element.id === elementId && element.type === "image"
           ? {
-              ...el,
+              ...element,
               alt_text: "",
               alt_text_source: "human_reviewed" as const,
               is_decorative: true,
             }
-          : el
+          : element
       )
     );
     setIssues((prev) =>
       prev.filter(
-        (i) => !(i.element_id === elementId && i.wcag_criterion === "1.1.1")
+        (issue) => !(issue.element_id === elementId && issue.wcag_criterion === "1.1.1")
       )
     );
   }
 
   function handleAutoFix(issueId: string) {
-    const issue = issues.find((i) => i.id === issueId);
+    const issue = issues.find((item) => item.id === issueId);
     if (!issue || !issue.element_id) return;
 
     if (issue.message.includes("Heading level skips")) {
-      // Parse "skips from hX to hY" from the message
       const match = issue.message.match(/skips from h(\d+) to h(\d+)/);
       if (match) {
-        const prevLevel = parseInt(match[1], 10);
-        const fixedLevel = prevLevel + 1;
+        const previousLevel = Number.parseInt(match[1], 10);
+        const fixedLevel = previousLevel + 1;
         setElements((prev) =>
-          prev.map((el) =>
-            el.id === issue.element_id && el.type === "heading"
-              ? { ...el, level: fixedLevel, level_confidence: 1.0 }
-              : el
+          prev.map((element) =>
+            element.id === issue.element_id && element.type === "heading"
+              ? { ...element, level: fixedLevel, level_confidence: 1.0 }
+              : element
           )
         );
       }
     } else if (issue.message.includes("starts with h")) {
       setElements((prev) =>
-        prev.map((el) =>
-          el.id === issue.element_id && el.type === "heading"
-            ? { ...el, level: 1, level_confidence: 1.0 }
-            : el
+        prev.map((element) =>
+          element.id === issue.element_id && element.type === "heading"
+            ? { ...element, level: 1, level_confidence: 1.0 }
+            : element
         )
       );
     }
 
-    setIssues((prev) => prev.filter((i) => i.id !== issueId));
+    setIssues((prev) => prev.filter((item) => item.id !== issueId));
   }
 
   async function handleProceed() {
     setSaving(true);
     try {
-      // Save corrections first
       const res = await fetch(`/api/review/${job.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -538,7 +321,6 @@ export default function ReviewPanel({
       });
       if (!res.ok) throw new Error("Failed to save review");
 
-      // Trigger rendering (page will update when stage changes to done)
       const renderRes = await fetch(`/api/render/${job.id}`, {
         method: "POST",
       });
@@ -552,135 +334,92 @@ export default function ReviewPanel({
     }
   }
 
-  const errorCount = issues.filter((i) => i.severity === "error").length;
-  const warnCount = issues.filter((i) => i.severity === "warning").length;
+  const errorCount = issues.filter((issue) => issue.severity === "error").length;
+  const warnCount = issues.filter((issue) => issue.severity === "warning").length;
 
-  const tabs: { key: "issues" | "elements" | "json"; label: string }[] = [
-    { key: "issues",   label: `Issues (${issues.length})` },
+  const tabs: { key: ReviewTab; label: string }[] = [
+    { key: "issues", label: `Issues (${issues.length})` },
     { key: "elements", label: `Elements (${doc?.elements.length ?? 0})` },
-    { key: "json",     label: "JSON" },
+    { key: "json", label: "JSON" },
   ];
 
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    const currentIndex = tabs.findIndex((tab) => tab.key === activeTab);
+    let nextIndex = currentIndex;
+
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = tabs.length - 1;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    const nextTab = tabs[nextIndex].key;
+    setActiveTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  }
+
   return (
-    <div style={{ maxWidth: 820, margin: "0 auto" }}>
-      <h1
-        style={{
-          fontFamily: "'Teko', sans-serif",
-          fontSize: 32,
-          fontWeight: 700,
-          color: "#182B49",
-          letterSpacing: 0.5,
-          marginBottom: 4,
-        }}
-      >
-        REVIEW &amp; CORRECT
-      </h1>
-      <p
-        style={{
-          fontFamily: "'Roboto', sans-serif",
-          color: "#767676",
-          marginBottom: 24,
-          fontSize: 14,
-        }}
-      >
-        Verify AI-generated alt text and resolve flagged accessibility issues
+    <div>
+      <h1 className="page-title">Review and correct</h1>
+      <p className="lede">
+        Verify generated alt text and resolve flagged accessibility issues
         before generating the final HTML.
       </p>
 
-      {/* Summary badges */}
-      <div
-        style={{ display: "flex", gap: 12, marginBottom: 24, flexWrap: "wrap" }}
-      >
+      <div className="stat-grid">
         {[
           {
             label: "Elements extracted",
             value: doc?.elements.length ?? 0,
-            color: "#182B49",
           },
           {
             label: "WCAG errors",
             value: errorCount,
-            color: errorCount > 0 ? "#C0392B" : "#6E963B",
           },
           {
             label: "Warnings",
             value: warnCount,
-            color: warnCount > 0 ? "#C69214" : "#6E963B",
           },
           {
             label: "AI alt texts",
             value:
               doc?.elements.filter(
-                (e) =>
-                  e.type === "image" && e.alt_text_source === "ai_generated"
+                (element) =>
+                  element.type === "image" &&
+                  element.alt_text_source === "ai_generated"
               ).length ?? 0,
-            color: "#00629B",
           },
-        ].map((badge) => (
-          <div
-            key={badge.label}
-            style={{
-              background: "#FFFFFF",
-              border: "1px solid #E5E5E5",
-              borderTop: `4px solid ${badge.color}`,
-              borderRadius: 6,
-              padding: "12px 16px",
-              textAlign: "center",
-              flex: "1 0 110px",
-            }}
-          >
-            <div
-              style={{
-                fontFamily: "'Teko', sans-serif",
-                fontSize: 30,
-                fontWeight: 700,
-                color: badge.color,
-              }}
-            >
-              {badge.value}
-            </div>
-            <div
-              style={{
-                fontFamily: "'Roboto', sans-serif",
-                fontSize: 11,
-                color: "#767676",
-                textTransform: "uppercase",
-                letterSpacing: 0.3,
-              }}
-            >
-              {badge.label}
-            </div>
+        ].map((stat) => (
+          <div key={stat.label} className="card stat-card">
+            <div className="stat-value">{stat.value}</div>
+            <div className="stat-label">{stat.label}</div>
           </div>
         ))}
       </div>
 
-      {/* Tabs */}
-      <div role="tablist" aria-label="Review sections"
-        style={{ display: "flex", borderBottom: "2px solid #E5E5E5" }}
-      >
+      <div role="tablist" aria-label="Review sections" className="tab-list">
         {tabs.map((tab) => (
           <button
             key={tab.key}
+            ref={(element) => {
+              tabRefs.current[tab.key] = element;
+            }}
+            type="button"
             role="tab"
+            className="tab"
             aria-selected={activeTab === tab.key}
             aria-controls={`tabpanel-${tab.key}`}
             id={`tab-${tab.key}`}
+            tabIndex={activeTab === tab.key ? 0 : -1}
             onClick={() => setActiveTab(tab.key)}
-            style={{
-              background: "none",
-              border: "none",
-              padding: "11px 20px",
-              fontFamily: "'Roboto', sans-serif",
-              fontSize: 13,
-              fontWeight: activeTab === tab.key ? 700 : 400,
-              color: activeTab === tab.key ? "#182B49" : "#767676",
-              borderBottom:
-                activeTab === tab.key
-                  ? "3px solid #00629B"
-                  : "3px solid transparent",
-              cursor: "pointer",
-              marginBottom: -2,
-            }}
+            onKeyDown={handleTabKeyDown}
           >
             {tab.label}
           </button>
@@ -691,14 +430,7 @@ export default function ReviewPanel({
         id={`tabpanel-${activeTab}`}
         role="tabpanel"
         aria-labelledby={`tab-${activeTab}`}
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E5E5",
-          borderTop: "none",
-          borderRadius: "0 0 8px 8px",
-          padding: 20,
-          marginBottom: 24,
-        }}
+        className="tab-panel"
       >
         {activeTab === "issues" && doc && (
           <IssuesTab
@@ -715,46 +447,21 @@ export default function ReviewPanel({
         {activeTab === "json" && <JSONTab document={doc} />}
       </div>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
+      <div className="form-actions">
         {errorCount > 0 && (
-          <p
-            style={{
-              fontFamily: "'Roboto', sans-serif",
-              fontSize: 13,
-              color: "#C0392B",
-              margin: 0,
-            }}
-            role="status"
-          >
-            ⚠ {errorCount} error{errorCount !== 1 ? "s" : ""} remaining — you
-            can still export but conformance may be incomplete.
+          <p role="status" className="alert alert--error" style={{ margin: 0 }}>
+            {errorCount} error{errorCount !== 1 ? "s" : ""} remaining. You can
+            still export, but conformance may be incomplete.
           </p>
         )}
-        <div style={{ marginLeft: "auto" }}>
+        <div>
           <button
+            type="button"
             onClick={handleProceed}
+            className="button button-primary"
             disabled={saving}
-            style={{
-              background: "#00629B",
-              color: "#FFFFFF",
-              border: "none",
-              borderRadius: 4,
-              padding: "13px 36px",
-              fontFamily: "'Roboto', sans-serif",
-              fontSize: 15,
-              fontWeight: 700,
-              cursor: saving ? "wait" : "pointer",
-            }}
           >
-            {saving ? "Generating preview…" : "Generate HTML →"}
+            {saving ? "Generating preview" : "Generate HTML"}
           </button>
         </div>
       </div>

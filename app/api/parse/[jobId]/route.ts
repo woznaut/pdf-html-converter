@@ -36,7 +36,11 @@ if (typeof globalThis.DOMMatrix === "undefined") {
     toFloat32Array() { return new Float32Array(6); }
     toFloat64Array() { return new Float64Array(6); }
   }
-  (globalThis as any).DOMMatrix = DOMMatrixStub;
+  Object.defineProperty(globalThis, "DOMMatrix", {
+    value: DOMMatrixStub,
+    writable: true,
+    configurable: true,
+  });
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -59,6 +63,27 @@ interface RawBlock {
   fontName: string;
   headingLevel: number | null;
   confidence: number;
+}
+
+interface PdfPage {
+  getViewport(options: { scale: number }): { width: number; height: number };
+  getTextContent(): Promise<{ items: TextItem[] }>;
+  getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[][] }>;
+  objs: {
+    get(name: unknown): { width?: number; height?: number; data?: Uint8Array } | undefined;
+  };
+}
+
+interface PdfDocument {
+  numPages: number;
+  getPage(page: number): Promise<PdfPage>;
+  getMetadata(): Promise<{ info?: Record<string, unknown> }>;
+}
+
+interface PdfJsModule {
+  GlobalWorkerOptions: { workerSrc: string };
+  getDocument(options: unknown): { promise: Promise<PdfDocument> };
+  OPS: Record<string, number>;
 }
 
 // ─── Heading inference ────────────────────────────────────────────────────────
@@ -123,16 +148,19 @@ async function parsePDF(
   // Import the worker module first — it registers globalThis.pdfjsWorker,
   // which pdf.js checks before trying to resolve a worker file path
   await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
-  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  (pdfjsLib as any).GlobalWorkerOptions.workerSrc = "";
+  const pdfjsLib = (await import(
+    "pdfjs-dist/legacy/build/pdf.mjs"
+  )) as unknown as PdfJsModule;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "";
 
-  const loadingTask = (pdfjsLib as any).getDocument({ data: pdfBytes });
-  const pdf = await loadingTask.promise;
+  const pdf = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
 
-  const metadata = await pdf.getMetadata().catch(() => ({ info: {} }));
-  const info = (metadata as any)?.info ?? {};
-  const title = (info.Title as string) || "Untitled Document";
-  const language = (info.Language as string) || "en";
+  const metadata = await pdf
+    .getMetadata()
+    .catch((): { info?: Record<string, unknown> } => ({ info: {} }));
+  const info = metadata.info ?? {};
+  const title = typeof info.Title === "string" ? info.Title : "Untitled Document";
+  const language = typeof info.Language === "string" ? info.Language : "en";
   const totalPages: number = pdf.numPages;
 
   const allElements: DocumentElement[] = [];
@@ -163,7 +191,7 @@ async function parsePDF(
 
     // ── Images ──────────────────────────────────────────────────────────────
     const ops = await page.getOperatorList();
-    const OPS = (pdfjsLib as any).OPS;
+    const OPS = pdfjsLib.OPS;
     const imageOps = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject]);
 
     for (let i = 0; i < ops.fnArray.length; i++) {

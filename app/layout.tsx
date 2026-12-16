@@ -7,7 +7,7 @@ import UCSDFooter from "@/components/layout/UCSDFooter";
 export const metadata: Metadata = {
   title: "PDF Accessibility Converter | UC San Diego",
   description:
-    "Convert PDF documents to WCAG 2.1 AA conformant web pages, retaining layout and images while ensuring full screen reader compatibility.",
+    "Convert PDF documents into semantic, accessible HTML aligned with WCAG 2.1 AA checks and UC San Diego web guidance.",
 };
 
 export default function RootLayout({
@@ -17,25 +17,24 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body style={{ margin: 0, minHeight: "100vh", display: "flex", flexDirection: "column" }}>
-        {/* WCAG 2.4.1 — Skip navigation */}
-        <a href="#main-content" className="skip-nav">
-          Skip to main content
-        </a>
+      <body>
+        <div className="app-shell">
+          <a href="#main-content" className="skip-nav">
+            Skip to main content
+          </a>
 
-        <UCSDHeader
-          siteName="PDF Accessibility Converter"
-          siteSubtitle="IT Services · Web Technology Services"
-        />
-        <UCSDNav />
+          <UCSDHeader
+            siteName="PDF Accessibility Converter"
+            siteSubtitle="IT Services - Web Technology Services"
+          />
+          <UCSDNav />
 
-        <main id="main-content" tabIndex={-1} style={{ flex: 1, padding: "40px 24px" }}>
-          <div style={{ maxWidth: 1100, margin: "0 auto" }}>
-            {children}
-          </div>
-        </main>
+          <main id="main-content" tabIndex={-1} className="layout-main">
+            <div className="layout-content">{children}</div>
+          </main>
 
-        <UCSDFooter />
+          <UCSDFooter />
+        </div>
       </body>
     </html>
   );

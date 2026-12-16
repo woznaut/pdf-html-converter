@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import type { Job } from "@/lib/schema";
 import ProgressStepper from "@/components/pipeline/ProgressStepper";
 import ProcessingPanel from "@/components/pipeline/ProcessingPanel";
@@ -12,7 +13,6 @@ const POLL_INTERVAL = 2000; // ms
 
 export default function JobPage() {
   const { jobId } = useParams<{ jobId: string }>();
-  const router = useRouter();
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,51 +61,31 @@ export default function JobPage() {
 
   if (error) {
     return (
-      <div
-        role="alert"
-        style={{
-          maxWidth: 600,
-          margin: "40px auto",
-          background: "#FDEDEC",
-          border: "1px solid #C0392B44",
-          borderLeft: "4px solid #C0392B",
-          borderRadius: 6,
-          padding: 24,
-          fontFamily: "'Roboto', sans-serif",
-        }}
-      >
-        <strong style={{ color: "#C0392B" }}>Error:</strong> {error}
+      <>
+      <h1 className="page-title">Conversion error</h1>
+      <div role="alert" className="alert alert--error" style={{ maxWidth: 660, margin: "40px auto" }}>
+        <strong>Error:</strong> {error}
         <br />
-        <a
-          href="/"
-          style={{
-            color: "#C0392B",
-            marginTop: 12,
-            display: "inline-block",
-            fontWeight: 700,
-          }}
-        >
-          ← Start over
-        </a>
+        <Link href="/" className="text-link">
+          Start over
+        </Link>
       </div>
+      </>
     );
   }
 
   if (!job) {
     return (
+      <>
+      <h1 className="visually-hidden">Conversion status</h1>
       <div
         aria-busy="true"
         aria-label="Loading job status"
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          padding: "80px 0",
-          fontFamily: "'Roboto', sans-serif",
-          color: "#767676",
-        }}
+        style={{ display: "flex", justifyContent: "center", padding: "80px 0", color: "var(--muted)" }}
       >
         Loading…
       </div>
+      </>
     );
   }
 
