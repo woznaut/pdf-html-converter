@@ -8,6 +8,36 @@ import type { DocumentElement } from "@/lib/schema";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+// pdf.js requires browser geometry globals not present in Node.js.
+// Text extraction and operator list reading only need the constructor
+// and property access, not full matrix math.
+if (typeof globalThis.DOMMatrix === "undefined") {
+  class DOMMatrixStub {
+    a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
+    m11 = 1; m12 = 0; m13 = 0; m14 = 0;
+    m21 = 0; m22 = 1; m23 = 0; m24 = 0;
+    m31 = 0; m32 = 0; m33 = 1; m34 = 0;
+    m41 = 0; m42 = 0; m43 = 0; m44 = 1;
+    is2D = true; isIdentity = true;
+    constructor(init?: number[] | string) {
+      if (Array.isArray(init) && init.length >= 6) {
+        this.a = init[0]; this.b = init[1];
+        this.c = init[2]; this.d = init[3];
+        this.e = init[4]; this.f = init[5];
+      }
+    }
+    translate() { return this; }
+    scale() { return this; }
+    rotate() { return this; }
+    multiply() { return this; }
+    inverse() { return this; }
+    transformPoint(p: { x: number; y: number }) { return { x: p.x, y: p.y, z: 0, w: 1 }; }
+    toFloat32Array() { return new Float32Array(6); }
+    toFloat64Array() { return new Float64Array(6); }
+  }
+  (globalThis as any).DOMMatrix = DOMMatrixStub;
+}
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface TextItem {
