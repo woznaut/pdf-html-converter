@@ -17,17 +17,19 @@ function AltTextEditor({
   initialText,
   imageUrl,
   onResolve,
+  onMarkDecorative,
 }: {
   elementId: string;
   initialText: string;
   imageUrl?: string;
   onResolve: (elementId: string, altText: string) => void;
+  onMarkDecorative: (elementId: string) => void;
 }) {
   const [text, setText] = useState(initialText);
 
   return (
     <div style={{ marginTop: 12 }}>
-      {imageUrl && (
+      {imageUrl ? (
         <img
           src={imageUrl}
           alt=""
@@ -41,6 +43,26 @@ function AltTextEditor({
             display: "block",
           }}
         />
+      ) : (
+        <div
+          style={{
+            background: "#F5F0E6",
+            border: "1px solid #e0d9cc",
+            borderLeft: "3px solid #C69214",
+            borderRadius: 4,
+            padding: "10px 14px",
+            marginBottom: 10,
+            fontFamily: "'Roboto', sans-serif",
+            fontSize: 12,
+            color: "#767676",
+            lineHeight: 1.5,
+          }}
+        >
+          No preview available — this image could not be extracted from the
+          PDF. It may be decorative (a border, background, or divider), or
+          it may use a format the extractor could not decode. If it conveys
+          information, write alt text below. Otherwise, mark it decorative.
+        </div>
       )}
       <label
         htmlFor={`alt-${elementId}`}
@@ -91,6 +113,22 @@ function AltTextEditor({
         >
           Mark resolved
         </button>
+        <button
+          style={{
+            background: "none",
+            border: "1px solid #767676",
+            borderRadius: 4,
+            padding: "8px 14px",
+            fontFamily: "'Roboto', sans-serif",
+            fontSize: 13,
+            color: "#767676",
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+          onClick={() => onMarkDecorative(elementId)}
+        >
+          Mark as decorative
+        </button>
       </div>
     </div>
   );
@@ -101,11 +139,13 @@ function IssuesTab({
   elements,
   onAltTextUpdate,
   onAutoFix,
+  onMarkDecorative,
 }: {
   issues: WCAGIssue[];
   elements: DocumentElement[];
   onAltTextUpdate: (elementId: string, altText: string) => void;
   onAutoFix: (issueId: string) => void;
+  onMarkDecorative: (elementId: string) => void;
 }) {
   if (issues.length === 0) {
     return (
@@ -231,6 +271,7 @@ function IssuesTab({
                   initialText={(relatedEl as ImageElement).alt_text}
                   imageUrl={(relatedEl as ImageElement).image_url}
                   onResolve={onAltTextUpdate}
+                  onMarkDecorative={onMarkDecorative}
                 />
               )}
           </div>
@@ -429,6 +470,26 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
       prev.filter(
         (i) =>
           !(i.element_id === elementId && i.wcag_criterion === "1.1.1")
+      )
+    );
+  }
+
+  function handleMarkDecorative(elementId: string) {
+    setElements((prev) =>
+      prev.map((el) =>
+        el.id === elementId && el.type === "image"
+          ? {
+              ...el,
+              alt_text: "",
+              alt_text_source: "human_reviewed" as const,
+              is_decorative: true,
+            }
+          : el
+      )
+    );
+    setIssues((prev) =>
+      prev.filter(
+        (i) => !(i.element_id === elementId && i.wcag_criterion === "1.1.1")
       )
     );
   }
@@ -639,6 +700,7 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
             elements={elements}
             onAltTextUpdate={handleAltTextUpdate}
             onAutoFix={handleAutoFix}
+            onMarkDecorative={handleMarkDecorative}
           />
         )}
         {activeTab === "elements" && doc && (
