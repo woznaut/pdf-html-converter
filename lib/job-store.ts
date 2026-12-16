@@ -5,20 +5,39 @@
  * TTL: 24 hours (jobs auto-expire after a day).
  */
 
-import { Redis } from "@upstash/redis";
+import { createClient, type RedisClientType } from "redis";
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import type { Job, PipelineStage } from "./schema";
 
-const hasRedisConfig = () =>
-  Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
+/**
+ * Production: direct Redis connection via REDIS_URL (Upstash integration).
+ * Local dev fallback: JSON file at .data/jobs.json.
+ */
+const REDIS_URL = process.env.REDIS_URL;
 
-const redis = hasRedisConfig()
-  ? new Redis({
-      url:   process.env.UPSTASH_REDIS_REST_URL!,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-    })
-  : null;
+let redis: RedisClientType | null = null;
+let redisConnecting = false;
+
+async function getRedis(): Promise<RedisClientType | null> {
+  if (!REDIS_URL) return null;
+  if (!redis) {
+    redis = createClient({ url: REDIS_URL });
+    redis.on("error", (err) => console.error("Redis client error:", err));
+  }
+  if (!redisConnecting && !redis.isOpen) {
+    redisConnecting = true;
+    try {
+      await redis.connect();
+    } catch (err) {
+      console.error("Redis connect failed:", err);
+      redis = null;
+    } finally {
+      redisConnecting = false;
+    }
+  }
+  return redis;
+}
 
 const JOB_TTL = 60 * 60 * 24; // 24 h
 const LOCAL_JOBS_PATH = join(process.cwd(), ".data", "jobs.json");
@@ -62,8 +81,9 @@ export async function createJob(id: string, sourceBlobUrl: string): Promise<Job>
       source_blob_url:  sourceBlobUrl,
     },
   };
-  if (redis) {
-    await redis.set(`job:${id}`, JSON.stringify(job), { ex: JOB_TTL });
+  const r = await getRedis();
+  if (r) {
+    await r.set(`job:${id}`, JSON.stringify(job), { expiration: { type: "EX", value: JOB_TTL } });
   } else {
     const db = readLocalJobs();
     db[id] = job;
@@ -73,8 +93,9 @@ export async function createJob(id: string, sourceBlobUrl: string): Promise<Job>
 }
 
 export async function getJob(id: string): Promise<Job | null> {
-  if (redis) {
-    const raw = await redis.get<string>(`job:${id}`);
+  const r = await getRedis();
+  if (r) {
+    const raw = await r.get(`job:${id}`);
     if (!raw) return null;
     return typeof raw === "string" ? JSON.parse(raw) : (raw as Job);
   }
@@ -93,8 +114,9 @@ export async function updateJob(
     ...patch,
     updated_at: new Date().toISOString(),
   };
-  if (redis) {
-    await redis.set(`job:${id}`, JSON.stringify(updated), { ex: JOB_TTL });
+  const r = await getRedis();
+  if (r) {
+    await r.set(`job:${id}`, JSON.stringify(updated), { expiration: { type: "EX", value: JOB_TTL } });
   } else {
     const db = readLocalJobs();
     db[id] = updated;
