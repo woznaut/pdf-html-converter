@@ -1,0 +1,334 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getJob, setStage, updateJob } from "@/lib/job-store";
+import { readFileBytes } from "@/lib/storage";
+import { auditDocument } from "@/lib/audit";
+import type { DocumentElement } from "@/lib/schema";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface TextItem {
+  str: string;
+  transform: number[];   // [scaleX, skewX, skewY, scaleY, x, y]
+  fontName: string;
+  width: number;
+  height: number;
+}
+
+interface RawBlock {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fontSize: number;
+  fontName: string;
+  headingLevel: number | null;
+  confidence: number;
+}
+
+// ─── Heading inference ────────────────────────────────────────────────────────
+
+function inferHeadingLevel(
+  fontSize: number,
+  fontName: string,
+  allSizes: number[]
+): { level: number | null; confidence: number } {
+  if (!allSizes.length) return { level: null, confidence: 0 };
+
+  const sorted = [...allSizes].sort((a, b) => a - b);
+  const bodySize = sorted[Math.floor(sorted.length / 2)]; // median ≈ body text
+  const maxSize = sorted[sorted.length - 1];
+  const isBold =
+    /bold|black|heavy/i.test(fontName) || fontSize > bodySize * 1.15;
+
+  if (fontSize <= bodySize * 1.05) return { level: null, confidence: 1 };
+  if (maxSize <= bodySize) return { level: null, confidence: 0.5 };
+
+  const ratio = (fontSize - bodySize) / (maxSize - bodySize);
+
+  if (ratio >= 0.8) return { level: 1, confidence: isBold ? 0.92 : 0.72 };
+  if (ratio >= 0.6) return { level: 2, confidence: 0.85 };
+  if (ratio >= 0.4) return { level: 3, confidence: 0.80 };
+  if (ratio >= 0.25) return { level: 4, confidence: 0.75 };
+  if (ratio >= 0.1) return { level: 5, confidence: 0.70 };
+  return { level: 6, confidence: 0.65 };
+}
+
+// ─── Column-aware reading order ───────────────────────────────────────────────
+
+function sortByReadingOrder(blocks: RawBlock[], pageWidth: number): RawBlock[] {
+  const centre = pageWidth / 2;
+  const midpoints = blocks.map((b) => b.x + b.w / 2);
+
+  const left = blocks.filter((_, i) => midpoints[i] < centre - pageWidth * 0.05);
+  const right = blocks.filter((_, i) => midpoints[i] >= centre - pageWidth * 0.05);
+
+  // If roughly balanced (within 60%), treat as two columns
+  if (
+    left.length > 0 &&
+    right.length > 0 &&
+    Math.abs(left.length - right.length) / Math.max(left.length, right.length) < 0.6
+  ) {
+    return [
+      ...left.sort((a, b) => a.y - b.y),
+      ...right.sort((a, b) => a.y - b.y),
+    ];
+  }
+
+  return blocks.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+// ─── Main parser ──────────────────────────────────────────────────────────────
+
+async function parsePDF(
+  pdfBytes: ArrayBuffer,
+  jobId: string
+): Promise<{ elements: DocumentElement[]; title: string; language: string; pages: number }> {
+  // Dynamic import avoids issues with pdfjs worker in serverless environments
+  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+
+  // Point workerSrc at the bundled worker for Node.js environments
+  const { createRequire } = await import("module");
+  const path = await import("path");
+  const require = createRequire(path.join(process.cwd(), "package.json"));
+  (pdfjsLib as any).GlobalWorkerOptions.workerSrc = require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
+
+  const loadingTask = (pdfjsLib as any).getDocument({ data: pdfBytes });
+  const pdf = await loadingTask.promise;
+
+  const metadata = await pdf.getMetadata().catch(() => ({ info: {} }));
+  const info = (metadata as any)?.info ?? {};
+  const title = (info.Title as string) || "Untitled Document";
+  const language = (info.Language as string) || "en";
+  const totalPages: number = pdf.numPages;
+
+  const allElements: DocumentElement[] = [];
+  const allFontSizes: number[] = [];
+  let elementCounter = 0;
+  let readingOrderCounter = 0;
+
+  const nextId = () => {
+    elementCounter++;
+    return `el_${String(elementCounter).padStart(4, "0")}`;
+  };
+
+  // First pass — collect all font sizes for heading inference
+  for (let p = 1; p <= totalPages; p++) {
+    const page = await pdf.getPage(p);
+    const textContent = await page.getTextContent();
+    for (const item of textContent.items as TextItem[]) {
+      const fontSize = Math.abs(item.transform[3]);
+      if (fontSize > 0) allFontSizes.push(fontSize);
+    }
+  }
+
+  // Second pass — extract elements per page
+  for (let p = 1; p <= totalPages; p++) {
+    const page = await pdf.getPage(p);
+    const viewport = page.getViewport({ scale: 1 });
+    const pageWidth = viewport.width;
+
+    // ── Images ──────────────────────────────────────────────────────────────
+    const ops = await page.getOperatorList();
+    const OPS = (pdfjsLib as any).OPS;
+    const imageOps = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject]);
+
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      if (imageOps.has(ops.fnArray[i])) {
+        readingOrderCounter++;
+        elementCounter++;
+        allElements.push({
+          id: `el_${String(elementCounter).padStart(4, "0")}`,
+          type: "image",
+          asset_ref: `img_${String(elementCounter).padStart(4, "0")}.webp`,
+          alt_text: "",
+          alt_text_source: "missing",
+          is_decorative: null,
+          reading_order: readingOrderCounter,
+          page: p,
+        });
+      }
+    }
+
+    // ── Text blocks ──────────────────────────────────────────────────────────
+    const textContent = await page.getTextContent();
+    const lines: Map<number, { items: TextItem[]; y: number }> = new Map();
+
+    for (const item of textContent.items as TextItem[]) {
+      if (!item.str.trim()) continue;
+      const y = Math.round(item.transform[5]);
+      if (!lines.has(y)) lines.set(y, { items: [], y });
+      lines.get(y)!.items.push(item);
+    }
+
+    // Convert lines to raw blocks, merging adjacent same-font lines into paragraphs
+    const rawBlocks: RawBlock[] = [];
+
+    for (const { items, y } of Array.from(lines.values()).sort((a, b) => b.y - a.y)) {
+      const text = items.map((i) => i.str).join(" ").trim();
+      if (!text) continue;
+
+      const fontSize = Math.abs(items[0].transform[3]);
+      const fontName = items[0].fontName;
+      const x = items[0].transform[4];
+      const w = items.reduce((sum, i) => sum + i.width, 0);
+      const { level, confidence } = inferHeadingLevel(fontSize, fontName, allFontSizes);
+
+      // Merge into previous paragraph if same column, not a heading
+      const last = rawBlocks[rawBlocks.length - 1];
+      if (
+        last &&
+        !level &&
+        !last.headingLevel &&
+        Math.abs(last.x - x) < pageWidth * 0.1
+      ) {
+        last.text += " " + text;
+        continue;
+      }
+
+      rawBlocks.push({
+        text,
+        x,
+        y: viewport.height - y, // flip y-axis (PDF origin is bottom-left)
+        w,
+        h: fontSize,
+        fontSize,
+        fontName,
+        headingLevel: level,
+        confidence,
+      });
+    }
+
+    // Sort by column-aware reading order
+    const ordered = sortByReadingOrder(rawBlocks, pageWidth);
+
+    for (const block of ordered) {
+      readingOrderCounter++;
+      if (block.headingLevel !== null) {
+        allElements.push({
+          id: nextId(),
+          type: "heading",
+          level: block.headingLevel,
+          level_confidence: block.confidence,
+          text: block.text,
+          reading_order: readingOrderCounter,
+          page: p,
+          bbox: { x: block.x, y: block.y, w: block.w, h: block.h },
+        });
+      } else {
+        allElements.push({
+          id: nextId(),
+          type: "paragraph",
+          text: block.text,
+          reading_order: readingOrderCounter,
+          page: p,
+          bbox: { x: block.x, y: block.y, w: block.w, h: block.h },
+        });
+      }
+    }
+  }
+
+  return { elements: allElements, title, language, pages: totalPages };
+}
+
+// ─── Route handler ────────────────────────────────────────────────────────────
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ jobId: string }> }
+) {
+  const { jobId } = await params;
+
+  try {
+    const job = await getJob(jobId);
+    if (!job?.document) {
+      return NextResponse.json({ error: "Job not found." }, { status: 404 });
+    }
+
+    const { options } = await req.json().catch(() => ({ options: {} }));
+
+    await setStage(jobId, "parsing", 10, "Fetching PDF from storage…");
+
+    // Read PDF bytes from storage (local filesystem or blob URL)
+    let pdfBytes: ArrayBuffer;
+    const blobKeyMatch = job.document.source_blob_url.match(/\/api\/files\/(.+)$/);
+    if (blobKeyMatch) {
+      // Local mode — read from filesystem
+      const localData = await readFileBytes(blobKeyMatch[1]);
+      if (!localData) throw new Error("Failed to read PDF from local storage");
+      pdfBytes = localData.buffer.slice(localData.byteOffset, localData.byteOffset + localData.byteLength) as ArrayBuffer;
+    } else {
+      const pdfRes = await fetch(job.document.source_blob_url);
+      if (!pdfRes.ok) throw new Error("Failed to fetch PDF from storage");
+      pdfBytes = await pdfRes.arrayBuffer();
+    }
+
+    await setStage(
+      jobId,
+      "classifying",
+      25,
+      `PDF downloaded (${Math.round(pdfBytes.byteLength / 1024)} KB) — extracting elements…`
+    );
+
+    const { elements, title, language, pages } = await parsePDF(pdfBytes, jobId);
+
+    await setStage(
+      jobId,
+      "ordering",
+      50,
+      `Extracted ${elements.length} elements across ${pages} pages`
+    );
+
+    await updateJob(jobId, {
+      document: {
+        ...job.document,
+        title,
+        language,
+        pages,
+        elements,
+      },
+    });
+
+    await setStage(jobId, "enriching", 52, "Reading order resolved — proceeding to enrichment");
+
+    // Kick off enrichment (fire-and-forget)
+    if (options?.aiAltText !== false) {
+      const base = process.env.VERCEL_URL
+        ? `https://${process.env.VERCEL_URL}`
+        : (process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000");
+
+      fetch(`${base}/api/enrich/${jobId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ options }),
+      }).catch((e) =>
+        console.error(`Enrich trigger failed for ${jobId}:`, e)
+      );
+    } else {
+      // Skip enrichment — run audit inline, then go to review
+      await setStage(jobId, "auditing", 82, "Running WCAG 2.1 AA audit…");
+      const issues = auditDocument(elements);
+      await updateJob(jobId, { issues });
+      await setStage(
+        jobId,
+        "review",
+        85,
+        `Audit complete: ${issues.filter((i) => i.severity === "error").length} errors, ${issues.filter((i) => i.severity === "warning").length} warnings — ready for review`
+      );
+    }
+
+    return NextResponse.json({ ok: true, elements: elements.length });
+  } catch (err) {
+    console.error("Parse error:", err);
+    await setStage(
+      jobId,
+      "error",
+      0,
+      `Parse failed: ${err instanceof Error ? err.message : String(err)}`
+    ).catch(() => {});
+    return NextResponse.json({ error: "Parse failed." }, { status: 500 });
+  }
+}
