@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { NextRequest, NextResponse } from "next/server";
 import { createJob } from "@/lib/job-store";
 import { putFile } from "@/lib/storage";
@@ -39,16 +40,20 @@ export async function POST(req: NextRequest) {
     // Create job record in Redis
     await createJob(jobId, stored.url);
 
-    // Kick off parsing asynchronously (fire-and-forget via the parse endpoint)
-    // We do this with a non-blocking fetch so the upload response is fast
-    const parseUrl = new URL(`/api/parse/${jobId}`, req.url);
-    fetch(parseUrl.toString(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ options }),
-    }).catch(() => {
-      // Log but don't block — client will poll for status
-      console.error(`Failed to kick off parse for job ${jobId}`);
+    // Kick off parsing after the response is sent, keeping the function alive
+    after(async () => {
+      try {
+        const parseRes = await fetch(`/api/parse/${jobId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ options }),
+        });
+        if (!parseRes.ok) {
+          console.error(`Parse trigger failed for ${jobId}:`, parseRes.status);
+        }
+      } catch (err) {
+        console.error(`Failed to kick off parse for job ${jobId}:`, err);
+      }
     });
 
     return NextResponse.json({ jobId }, { status: 201 });

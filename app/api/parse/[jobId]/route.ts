@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { NextRequest, NextResponse } from "next/server";
 import { getJob, setStage, updateJob } from "@/lib/job-store";
 import { readFileBytes } from "@/lib/storage";
@@ -296,17 +297,20 @@ export async function POST(
 
     // Kick off enrichment (fire-and-forget)
     if (options?.aiAltText !== false) {
-      const base = process.env.VERCEL_URL
-        ? `https://${process.env.VERCEL_URL}`
-        : (process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000");
-
-      fetch(`${base}/api/enrich/${jobId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ options }),
-      }).catch((e) =>
-        console.error(`Enrich trigger failed for ${jobId}:`, e)
-      );
+      after(async () => {
+        try {
+          const enrichRes = await fetch(`/api/enrich/${jobId}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ options }),
+          });
+          if (!enrichRes.ok) {
+            console.error(`Enrich trigger failed for ${jobId}:`, enrichRes.status);
+          }
+        } catch (err) {
+          console.error(`Enrich trigger failed for ${jobId}:`, err);
+        }
+      });
     } else {
       // Skip enrichment — run audit inline, then go to review
       await setStage(jobId, "auditing", 82, "Running WCAG 2.1 AA audit…");
