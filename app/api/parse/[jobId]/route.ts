@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getJob, setStage, updateJob } from "@/lib/job-store";
 import { readFileBytes } from "@/lib/storage";
 import { auditDocument } from "@/lib/audit";
+import { putFile } from "@/lib/storage";
 import type { DocumentElement } from "@/lib/schema";
 
 export const runtime = "nodejs";
@@ -169,10 +170,37 @@ async function parsePDF(
       if (imageOps.has(ops.fnArray[i])) {
         readingOrderCounter++;
         elementCounter++;
+        const assetRef = `images/${jobId}/img_${String(elementCounter).padStart(4, "0")}.png`;
+
+        // Extract the actual image data from the page object cache
+        let imageUrl: string | undefined;
+        try {
+          const imgName = ops.argsArray[i][0];
+          const imgObj = page.objs.get(imgName);
+          if (imgObj && imgObj.width && imgObj.height && imgObj.data) {
+            const sharp = (await import("sharp")).default;
+            const channels = imgObj.data.length / (imgObj.width * imgObj.height);
+            const png = await sharp(imgObj.data, {
+              raw: {
+                width: imgObj.width,
+                height: imgObj.height,
+                channels: channels >= 4 ? 4 : 3,
+              },
+            })
+              .png()
+              .toBuffer();
+            const stored = await putFile(assetRef, png, "image/png");
+            imageUrl = stored.url;
+          }
+        } catch (imgErr) {
+          console.error(`Image extraction failed for el_${elementCounter}:`, imgErr);
+        }
+
         allElements.push({
           id: `el_${String(elementCounter).padStart(4, "0")}`,
           type: "image",
-          asset_ref: `img_${String(elementCounter).padStart(4, "0")}.webp`,
+          asset_ref: assetRef,
+          image_url: imageUrl,
           alt_text: "",
           alt_text_source: "missing",
           is_decorative: null,

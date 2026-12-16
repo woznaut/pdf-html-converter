@@ -15,16 +15,33 @@ const SEV = {
 function AltTextEditor({
   elementId,
   initialText,
+  imageUrl,
   onResolve,
 }: {
   elementId: string;
   initialText: string;
+  imageUrl?: string;
   onResolve: (elementId: string, altText: string) => void;
 }) {
   const [text, setText] = useState(initialText);
 
   return (
     <div style={{ marginTop: 12 }}>
+      {imageUrl && (
+        <img
+          src={imageUrl}
+          alt=""
+          style={{
+            maxWidth: 240,
+            maxHeight: 180,
+            objectFit: "contain",
+            border: "1px solid #E5E5E5",
+            borderRadius: 4,
+            marginBottom: 10,
+            display: "block",
+          }}
+        />
+      )}
       <label
         htmlFor={`alt-${elementId}`}
         style={{
@@ -212,6 +229,7 @@ function IssuesTab({
                 <AltTextEditor
                   elementId={relatedEl.id}
                   initialText={(relatedEl as ImageElement).alt_text}
+                  imageUrl={(relatedEl as ImageElement).image_url}
                   onResolve={onAltTextUpdate}
                 />
               )}

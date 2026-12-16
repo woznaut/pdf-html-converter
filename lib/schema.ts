@@ -34,6 +34,7 @@ export const ImageElementSchema = z.object({
   id: z.string(),
   type: z.literal("image"),
   asset_ref: z.string(),          // key in Vercel Blob
+  image_url: z.string().optional(), // accessible URL for review preview
   alt_text: z.string(),
   alt_text_source: z.enum([
     "ai_generated",
