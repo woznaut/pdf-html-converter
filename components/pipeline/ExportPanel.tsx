@@ -17,7 +17,7 @@ export default function ExportPanel({ job }: ExportPanelProps) {
   ];
 
   return (
-    <div style={{ maxWidth: 660, margin: "0 auto" }}>
+    <div style={{ maxWidth: 920, margin: "0 auto" }}>
       <h1
         style={{
           fontFamily: "'Teko', sans-serif",
@@ -41,6 +41,31 @@ export default function ExportPanel({ job }: ExportPanelProps) {
         Your PDF has been converted to a WCAG 2.1 AA conformant web page.
         Download the package or preview the result.
       </p>
+
+      <section aria-labelledby="generated-preview-heading" style={{ marginBottom: 28 }}>
+        <h2
+          id="generated-preview-heading"
+          style={{
+            fontFamily: "'Roboto', sans-serif",
+            fontSize: 16,
+            color: "#182B49",
+            margin: "0 0 10px",
+          }}
+        >
+          Generated HTML preview
+        </h2>
+        <iframe
+          src={`/api/preview/${job.id}`}
+          title="Preview of the generated accessible HTML"
+          style={{
+            width: "100%",
+            height: "min(80vh, 720px)",
+            border: "1px solid #E5E5E5",
+            borderRadius: 6,
+            background: "#FFFFFF",
+          }}
+        />
+      </section>
 
       {/* WCAG scores */}
       <div

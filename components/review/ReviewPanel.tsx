@@ -443,11 +443,13 @@ function JSONTab({ document }: { document: Job["document"] }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-interface ReviewPanelProps {
+export default function ReviewPanel({
+  job,
+  onExportReady,
+}: {
   job: Job;
-}
-
-export default function ReviewPanel({ job }: ReviewPanelProps) {
+  onExportReady?: () => Promise<void> | void;
+}) {
   const [issues, setIssues] = useState<WCAGIssue[]>(job.issues);
   const [elements, setElements] = useState<DocumentElement[]>(
     job.document?.elements ?? []
@@ -541,8 +543,12 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
         method: "POST",
       });
       if (!renderRes.ok) throw new Error("Failed to render HTML");
+
+      await onExportReady?.();
     } catch {
       setSaving(false);
+    } finally {
+      if (job.stage === "review") setSaving(false);
     }
   }
 
@@ -748,7 +754,7 @@ export default function ReviewPanel({ job }: ReviewPanelProps) {
               cursor: saving ? "wait" : "pointer",
             }}
           >
-            {saving ? "Saving…" : "Generate HTML →"}
+            {saving ? "Generating preview…" : "Generate HTML →"}
           </button>
         </div>
       </div>

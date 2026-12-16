@@ -29,13 +29,31 @@ export async function GET(
   if (localPath) {
     const html = readFileSync(localPath, "utf-8");
     return new NextResponse(html, {
-      headers: { "Content-Type": "text/html" },
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": `inline; filename="converted-${jobId.slice(0, 8)}.html"`,
+        "Cache-Control": "no-store",
+      },
     });
   }
 
-  // Production: redirect to blob URL
+  // Production: stream the HTML through the app so it opens inline.
   if (job.output_blob_url) {
-    return NextResponse.redirect(job.output_blob_url);
+    const blobResponse = await fetch(job.output_blob_url);
+    if (!blobResponse.ok) {
+      return NextResponse.json(
+        { error: "Output could not be loaded." },
+        { status: 502 }
+      );
+    }
+
+    return new NextResponse(await blobResponse.text(), {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": `inline; filename="converted-${jobId.slice(0, 8)}.html"`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   return NextResponse.json({ error: "Output not found." }, { status: 404 });

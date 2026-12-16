@@ -16,6 +16,12 @@ export default function JobPage() {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  async function refreshJobStage() {
+    const res = await fetch(`/api/status/${jobId}`);
+    if (!res.ok) return;
+    setJob(await res.json());
+  }
+
   useEffect(() => {
     if (!jobId) return;
 
@@ -114,7 +120,7 @@ export default function JobPage() {
 
       {/* Review stage */}
       {job.stage === "review" && (
-        <ReviewPanel job={job} />
+        <ReviewPanel job={job} onExportReady={refreshJobStage} />
       )}
 
       {/* Done */}
