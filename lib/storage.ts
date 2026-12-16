@@ -11,7 +11,13 @@ import { join, dirname } from "path";
 
 const LOCAL_DATA_DIR = join(process.cwd(), ".data", "files");
 
-const hasBlobToken = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+/**
+ * Blob auth is available when either the classic read-write token is set
+ * or the Vercel runtime provides OIDC credentials (OIDC token + store ID).
+ */
+const hasBlobAuth = () =>
+  Boolean(process.env.BLOB_READ_WRITE_TOKEN) ||
+  Boolean(process.env.BLOB_STORE_ID);
 
 export interface StoredFile {
   url: string; // accessible URL for the file
@@ -22,7 +28,7 @@ export async function putFile(
   data: Buffer | Blob,
   contentType: string
 ): Promise<StoredFile> {
-  if (hasBlobToken()) {
+  if (hasBlobAuth()) {
     const { put } = await import("@vercel/blob");
     const blob = await put(key, data, { access: "public", contentType });
     return { url: blob.url };
@@ -39,7 +45,7 @@ export async function putFile(
 
 export function getLocalFilePath(key: string): string | null {
   const localPath = join(LOCAL_DATA_DIR, key);
-  if (!hasBlobToken() && existsSync(localPath)) return localPath;
+  if (!hasBlobAuth() && existsSync(localPath)) return localPath;
   return null;
 }
 
@@ -48,7 +54,7 @@ export function getLocalFilePath(key: string): string | null {
  * In blob mode, the caller uses the stored URL.
  */
 export async function readFileBytes(key: string): Promise<Buffer | null> {
-  if (hasBlobToken()) return null; // caller should fetch from URL
+  if (hasBlobAuth()) return null; // caller should fetch from URL
   const localPath = getLocalFilePath(key);
   if (!localPath) return null;
   return readFileSync(localPath);
