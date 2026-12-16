@@ -23,14 +23,23 @@ export interface StoredFile {
   url: string; // accessible URL for the file
 }
 
+interface PutFileOptions {
+  allowOverwrite?: boolean;
+}
+
 export async function putFile(
   key: string,
   data: Buffer | Blob,
-  contentType: string
+  contentType: string,
+  options: PutFileOptions = {}
 ): Promise<StoredFile> {
   if (hasBlobAuth()) {
     const { put } = await import("@vercel/blob");
-    const blob = await put(key, data, { access: "public", contentType });
+    const blob = await put(key, data, {
+      access: "public",
+      contentType,
+      allowOverwrite: options.allowOverwrite,
+    });
     return { url: blob.url };
   }
 

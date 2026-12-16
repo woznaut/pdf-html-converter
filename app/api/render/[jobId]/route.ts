@@ -33,14 +33,16 @@ export async function POST(
     const htmlBlob = await putFile(
       `output/${jobId}/index.html`,
       Buffer.from(html, "utf-8"),
-      "text/html"
+      "text/html",
+      { allowOverwrite: true }
     );
 
     // Store WCAG issues as a JSON report
     const reportBlob = await putFile(
       `output/${jobId}/wcag-report.json`,
       Buffer.from(JSON.stringify(job.issues, null, 2), "utf-8"),
-      "application/json"
+      "application/json",
+      { allowOverwrite: true }
     );
 
     await updateJob(jobId, {
