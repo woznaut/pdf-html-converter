@@ -39,7 +39,9 @@ export async function GET(
 
   // Production: stream the HTML through the app so it opens inline.
   if (job.output_blob_url) {
-    const blobResponse = await fetch(job.output_blob_url);
+    const blobResponse = await fetch(job.output_blob_url, {
+      cache: "no-store",
+    });
     if (!blobResponse.ok) {
       return NextResponse.json(
         { error: "Output could not be loaded." },
