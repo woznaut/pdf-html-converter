@@ -12,6 +12,10 @@ export default function ExportPanel({ job }: ExportPanelProps) {
   const doc = job.document;
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [copyState, setCopyState] = useState<
+    "idle" | "copying" | "copied" | "error"
+  >("idle");
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -40,6 +44,56 @@ export default function ExportPanel({ job }: ExportPanelProps) {
     };
   }, [job.id]);
 
+  async function copyHTML() {
+    setCopyState("copying");
+    setCopyError(null);
+
+    try {
+      const response = await fetch(`/api/export/${job.id}?format=html`, {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error("The HTML could not be loaded for copying.");
+      }
+
+      const html = await response.text();
+      await writeClipboardText(html);
+      setCopyState("copied");
+    } catch (error: unknown) {
+      setCopyState("error");
+      setCopyError(
+        error instanceof Error
+          ? error.message
+          : "Copying the HTML did not complete."
+      );
+    }
+  }
+
+  async function writeClipboardText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Some browsers block the async clipboard API in embedded or
+      // permission-restricted contexts. Fall back to a temporary selection.
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+
+      try {
+        if (!document.execCommand("copy")) {
+          throw new Error("Your browser blocked copying. Use the preview to copy manually.");
+        }
+      } finally {
+        textarea.remove();
+      }
+    }
+  }
+
   const imageCount =
     doc?.elements.filter((element) => element.type === "image").length ?? 0;
   const errorCount = job.issues.filter((issue) => issue.severity === "error").length;
@@ -55,7 +109,7 @@ export default function ExportPanel({ job }: ExportPanelProps) {
   const files = [
     {
       name: "index.html",
-      description: "The semantic HTML document",
+      description: "Portable semantic HTML with local image references",
       size: "HTML",
     },
     {
@@ -74,8 +128,8 @@ export default function ExportPanel({ job }: ExportPanelProps) {
     <div>
       <h1 className="page-title">Export ready</h1>
       <p className="lede">
-        Your PDF has been converted to semantic HTML. Review the preview, then
-        download the HTML before publishing.
+        Your PDF has been converted to semantic HTML. Review the preview, copy
+        the HTML, or download the complete export package.
       </p>
 
       <section aria-labelledby="generated-preview-heading">
@@ -149,8 +203,8 @@ export default function ExportPanel({ job }: ExportPanelProps) {
       </div>
 
       <div className="action-bar">
-        <a href={`/api/export/${job.id}`} className="button button-primary">
-          Download HTML
+        <a href={`/api/export/${job.id}`} className="button button-primary" download>
+          Download ZIP
         </a>
         <a
           href={`/api/preview/${job.id}`}
@@ -160,10 +214,29 @@ export default function ExportPanel({ job }: ExportPanelProps) {
         >
           Open preview in a new tab
         </a>
+        <button
+          type="button"
+          className="button button-secondary"
+          onClick={copyHTML}
+          disabled={copyState === "copying"}
+        >
+          {copyState === "copying" ? "Copying HTML…" : "Copy HTML"}
+        </button>
         <Link href="/" className="button button-neutral">
           Convert another PDF
         </Link>
       </div>
+
+      {copyState === "copied" ? (
+        <p role="status" className="alert alert--success">
+          HTML copied to your clipboard.
+        </p>
+      ) : null}
+      {copyState === "error" && copyError ? (
+        <p role="alert" className="alert alert--error">
+          {copyError}
+        </p>
+      ) : null}
     </div>
   );
 }
