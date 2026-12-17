@@ -27,7 +27,7 @@ export async function POST(
 
     await setStage(jobId, "rendering", 88, "Rendering semantic HTML…");
 
-    const html = renderToHTML(job.document, job.issues);
+    const html = renderToHTML(job.document);
 
     // Store rendered HTML in Vercel Blob
     const htmlBlob = await putFile(

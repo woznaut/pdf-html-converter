@@ -1,16 +1,18 @@
 # PDF Accessibility Converter
 
-UCSD-branded web tool for converting PDF documents to WCAG 2.1 AA conformant HTML pages.
+UCSD-branded web tool for converting PDF content into semantic, portable HTML. It
+automates common accessibility checks and human review; the result still benefits
+from a final manual accessibility review.
 
 ## Tech stack
 
-- **Framework**: Next.js 14 (App Router, TypeScript)
-- **PDF parsing**: Python serverless function (pdfplumber)
+- **Framework**: Next.js 16 (App Router, TypeScript)
+- **PDF parsing**: pdf.js in a Node.js route
 - **AI alt text**: Vercel AI Gateway (provider-agnostic, supports Claude, GPT, Gemini, Grok, and more)
 - **Storage**: Vercel Blob (PDFs + rendered HTML)
 - **Job state**: Upstash Redis
 - **Styling**: UCSD brand tokens (navy #182B49, blue #00629B, yellow #FFCD00)
-- **Fonts**: Teko + Roboto (Google Fonts)
+- **Fonts**: UCSD Decorator 5 styles for the app UI; exported HTML uses portable browser fonts
 
 ## Quick start
 
@@ -18,7 +20,6 @@ UCSD-branded web tool for converting PDF documents to WCAG 2.1 AA conformant HTM
     # fill in all env vars
 
     npm install
-    pip install -r requirements.txt
     npm run dev
 
 ## Deploying to Vercel
@@ -31,13 +32,16 @@ UCSD-branded web tool for converting PDF documents to WCAG 2.1 AA conformant HTM
 
 ## Pipeline
 
-    Upload → Parse (Python) → Enrich (Claude Vision) → Review UI → Render HTML → Export ZIP
+    Upload → Parse (pdf.js) → Enrich (AI alt text) → Review UI → Render HTML → Export ZIP
+
+The parser focuses on content rather than pixel-perfect layout. It reconstructs
+paragraphs, detects headings and lists, and inserts extracted images in reading order.
 
 ## WCAG 2.1 AA features
 
 - Skip navigation link (2.4.1)
 - Semantic HTML5 elements: headings, tables, lists (1.3.1)
-- Reading order resolved from PDF layout (1.3.2)
+- Reading order from PDF text and image position (1.3.2)
 - AI-generated alt text for all images (1.1.1)
 - Decorative images marked with empty alt + role="presentation"
 - Colour contrast 4.5:1 for all text (1.4.3)
@@ -52,12 +56,12 @@ UCSD-branded web tool for converting PDF documents to WCAG 2.1 AA conformant HTM
       api/
         upload/             Receive PDF, Vercel Blob, create job
         status/[jobId]/     Poll or SSE stream job state
-        enrich/[jobId]/     AI alt text via Claude Vision
+        enrich/[jobId]/     AI-generated alt text
         review/[jobId]/     Save human corrections
         render/[jobId]/     JSON to HTML to Vercel Blob
         export/[jobId]/     Stream ZIP download
 
-    api/parse/[jobId]/      Python serverless function (pdfplumber)
+    app/api/parse/[jobId]/  PDF text, image, and reading-order extraction
 
     components/
       layout/               UCSDHeader, UCSDNav, UCSDFooter

@@ -54,15 +54,54 @@ interface TextItem {
 }
 
 interface RawBlock {
-  text: string;
+  text?: string;
+  list?: { ordered: boolean; items: string[] };
   x: number;
-  y: number;
-  w: number;
-  h: number;
+  right: number;
+  top: number;
+  bottom: number;
+  height: number;
   fontSize: number;
   fontName: string;
   headingLevel: number | null;
   confidence: number;
+}
+
+interface RawLine {
+  text: string;
+  x: number;
+  right: number;
+  y: number;
+  height: number;
+  fontSize: number;
+  fontName: string;
+  bold: boolean;
+  headingLevel: number | null;
+  headingConfidence: number;
+}
+
+interface ImageSource {
+  width?: number;
+  height?: number;
+  data?: Uint8Array;
+  bitmap?: {
+    width?: number;
+    height?: number;
+    data?: Uint8Array;
+  };
+}
+
+interface ImageEvent {
+  assetRef: string;
+  y: number;
+}
+
+interface PageContent {
+  page: number;
+  width: number;
+  height: number;
+  lines: RawLine[];
+  imageEvents: ImageEvent[];
 }
 
 interface PdfPage {
@@ -86,56 +125,273 @@ interface PdfJsModule {
   OPS: Record<string, number>;
 }
 
-// ─── Heading inference ────────────────────────────────────────────────────────
+// ─── Text reconstruction ─────────────────────────────────────────────────────
 
-function inferHeadingLevel(
-  fontSize: number,
-  fontName: string,
-  allSizes: number[]
-): { level: number | null; confidence: number } {
-  if (!allSizes.length) return { level: null, confidence: 0 };
-
-  const sorted = [...allSizes].sort((a, b) => a - b);
-  const bodySize = sorted[Math.floor(sorted.length / 2)]; // median ≈ body text
-  const maxSize = sorted[sorted.length - 1];
-  const isBold =
-    /bold|black|heavy/i.test(fontName) || fontSize > bodySize * 1.15;
-
-  if (fontSize <= bodySize * 1.05) return { level: null, confidence: 1 };
-  if (maxSize <= bodySize) return { level: null, confidence: 0.5 };
-
-  const ratio = (fontSize - bodySize) / (maxSize - bodySize);
-
-  if (ratio >= 0.8) return { level: 1, confidence: isBold ? 0.92 : 0.72 };
-  if (ratio >= 0.6) return { level: 2, confidence: 0.85 };
-  if (ratio >= 0.4) return { level: 3, confidence: 0.80 };
-  if (ratio >= 0.25) return { level: 4, confidence: 0.75 };
-  if (ratio >= 0.1) return { level: 5, confidence: 0.70 };
-  return { level: 6, confidence: 0.65 };
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
 }
 
-// ─── Column-aware reading order ───────────────────────────────────────────────
+function normalizedItems(items: TextItem[]): { text: string; right: number } {
+  const ordered = [...items].sort(
+    (a, b) => a.transform[5] - b.transform[5] || a.transform[4] - b.transform[4]
+  );
+  let text = "";
+  let right = 0;
 
-function sortByReadingOrder(blocks: RawBlock[], pageWidth: number): RawBlock[] {
-  const centre = pageWidth / 2;
-  const midpoints = blocks.map((b) => b.x + b.w / 2);
+  for (const item of ordered) {
+    if (!item.str) continue;
+    const itemStart = item.transform[4];
+    const itemEnd = itemStart + item.width;
+    const startsWithSpace = /^\s/.test(item.str);
 
-  const left = blocks.filter((_, i) => midpoints[i] < centre - pageWidth * 0.05);
-  const right = blocks.filter((_, i) => midpoints[i] >= centre - pageWidth * 0.05);
+    if (text && !/\s$/.test(text) && !startsWithSpace) {
+      const fontSize = Math.abs(item.transform[3]) || item.height || 10;
+      const gap = itemStart - right;
+      const nextCharacter = item.str.trimStart().charAt(0);
+      const needsSeparator =
+        gap > Math.max(1, fontSize * 0.12) &&
+        !/^[.,;:!?)\]}]/.test(nextCharacter);
 
-  // If roughly balanced (within 60%), treat as two columns
-  if (
-    left.length > 0 &&
-    right.length > 0 &&
-    Math.abs(left.length - right.length) / Math.max(left.length, right.length) < 0.6
-  ) {
-    return [
-      ...left.sort((a, b) => a.y - b.y),
-      ...right.sort((a, b) => a.y - b.y),
-    ];
+      if (needsSeparator) text += " ";
+    }
+
+    if (!text) right = itemStart;
+    text += item.str;
+    right = Math.max(right, itemEnd);
   }
 
-  return blocks.sort((a, b) => a.y - b.y || a.x - b.x);
+  return { text: text.replace(/\s+/g, " ").trim(), right };
+}
+
+function extractTextLines(items: TextItem[]): RawLine[] {
+  const orderedItems = [...items]
+    .filter((item) => item.str.trim())
+    .sort(
+      (a, b) =>
+        b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4]
+    );
+  const groups: TextItem[][] = [];
+  const baselines: number[] = [];
+
+  for (const item of orderedItems) {
+    const y = item.transform[5];
+    const fontSize = Math.abs(item.transform[3]) || item.height || 10;
+    const tolerance = Math.max(2, fontSize * 0.35);
+    const groupIndex = baselines.findIndex(
+      (baseline) => Math.abs(baseline - y) <= tolerance
+    );
+
+    if (groupIndex === -1) {
+      groups.push([item]);
+      baselines.push(y);
+    } else {
+      groups[groupIndex].push(item);
+    }
+  }
+
+  return groups.map((group) => {
+    const primary = group.reduce((longest, item) =>
+      item.str.trim().length > longest.str.trim().length ? item : longest
+    );
+    const { text, right } = normalizedItems(group);
+    const fontSize = Math.abs(primary.transform[3]) || primary.height || 10;
+
+    return {
+      text,
+      x: Math.min(...group.map((item) => item.transform[4])),
+      right,
+      y: primary.transform[5],
+      height: fontSize,
+      fontSize,
+      fontName: primary.fontName,
+      bold: /bold|black|heavy/i.test(primary.fontName),
+      headingLevel: null,
+      headingConfidence: 0,
+    };
+  });
+}
+
+function inferHeadingLevels(lines: RawLine[]): void {
+  if (!lines.length) return;
+
+  const bodySize = median(lines.map((line) => line.fontSize));
+  if (bodySize <= 0) return;
+
+  const candidates = lines.filter(
+    (line) =>
+      line.fontSize > bodySize * 1.08 ||
+      (line.bold &&
+        line.fontSize > bodySize * 1.02 &&
+        line.text.length <= 120)
+  );
+  if (!candidates.length) return;
+
+  const sizes = [...new Set(candidates.map((line) => Number(line.fontSize.toFixed(2))))].sort(
+    (a, b) => b - a
+  );
+  const clusters: number[][] = [];
+
+  for (const size of sizes) {
+    const cluster = clusters[clusters.length - 1];
+    const reference = cluster?.[0] ?? size;
+    if (cluster && Math.abs(size - reference) <= Math.max(0.5, reference * 0.03)) {
+      cluster.push(size);
+    } else {
+      clusters.push([size]);
+    }
+  }
+
+  let seenLargestHeading = false;
+
+  for (const line of lines) {
+    const clusterIndex = clusters.findIndex((cluster) =>
+      cluster.some((size) => Math.abs(size - line.fontSize) <= Math.max(0.5, size * 0.03))
+    );
+    if (clusterIndex === -1) continue;
+
+    if (clusterIndex === 0) {
+      if (!seenLargestHeading) {
+        line.headingLevel = 1;
+        seenLargestHeading = true;
+      } else {
+        line.headingLevel = 2;
+      }
+    } else {
+      line.headingLevel = Math.min(6, clusterIndex + 1);
+    }
+    line.headingConfidence = clusterIndex === 0 ? 0.86 : 0.78;
+  }
+}
+
+function appendLine(previous: string, next: string): string {
+  if (!previous) return next;
+  if (/^[.,;:!?)\]}]/.test(next)) return previous + next;
+  if (/[A-Za-z]-$/.test(previous)) return `${previous.slice(0, -1)}${next}`;
+  return `${previous} ${next}`;
+}
+
+function listMarker(text: string): { ordered: boolean; content: string } | null {
+  const bullet = text.match(/^\s*(?:[•●◦‣▪·*]|[-–—])\s+/);
+  if (bullet) {
+    return { ordered: false, content: text.slice(bullet[0].length).trim() };
+  }
+
+  const numbered = text.match(
+    /^\s*(?:\d{1,3}|[a-z]|[ivxlcdm]{1,5})[.)]\s+/i
+  );
+  if (numbered) {
+    return { ordered: true, content: text.slice(numbered[0].length).trim() };
+  }
+
+  return null;
+}
+
+function canMergeParagraph(
+  block: RawBlock,
+  line: RawLine,
+  pageWidth: number
+): boolean {
+  if (!block.text || block.headingLevel !== null || block.list) return false;
+
+  const leftTolerance = Math.max(8, pageWidth * 0.08);
+  const verticalGap = Math.abs(block.bottom - line.y);
+  const horizontalOverlap =
+    line.right > block.x && block.right > line.x;
+  return (
+    Math.abs(line.x - block.x) <= leftTolerance &&
+    horizontalOverlap &&
+    verticalGap <= Math.max(block.fontSize, line.fontSize) * 1.9
+  );
+}
+
+function buildTextBlocks(lines: RawLine[], pageWidth: number): RawBlock[] {
+  const blocks: RawBlock[] = [];
+
+  for (const line of [...lines].sort((a, b) => b.y - a.y || a.x - b.x)) {
+    const top = line.y - line.fontSize;
+    const base = {
+      x: line.x,
+      right: line.right,
+      top,
+      bottom: line.y,
+      height: line.fontSize,
+      fontSize: line.fontSize,
+      fontName: line.fontName,
+      headingLevel: line.headingLevel,
+      confidence: line.headingConfidence,
+    };
+
+    if (line.headingLevel !== null) {
+      blocks.push({ ...base, text: line.text });
+      continue;
+    }
+
+    const marker = listMarker(line.text);
+    if (marker) {
+      const previous = blocks[blocks.length - 1];
+      const verticalGap = previous ? Math.abs(previous.bottom - line.y) : Infinity;
+      const sameList =
+        previous?.list &&
+        previous.list.ordered === marker.ordered &&
+        verticalGap <= line.fontSize * 2.2 &&
+        line.x >= previous.x - 8;
+
+      if (sameList && previous.list) {
+        previous.list.items.push(marker.content);
+        previous.bottom = line.y;
+        previous.right = Math.max(previous.right, line.right);
+      } else {
+        blocks.push({
+          ...base,
+          list: { ordered: marker.ordered, items: [marker.content] },
+        });
+      }
+      continue;
+    }
+
+    const previous = blocks[blocks.length - 1];
+    if (previous && canMergeParagraph(previous, line, pageWidth)) {
+      previous.text = appendLine(previous.text ?? "", line.text);
+      previous.right = Math.max(previous.right, line.right);
+      previous.bottom = line.y;
+      previous.height = previous.bottom - previous.top;
+    } else {
+      blocks.push({ ...base, text: line.text });
+    }
+  }
+
+  return blocks;
+}
+
+async function extractImage(
+  source: ImageSource,
+  assetRef: string
+): Promise<string | null> {
+  const width = source.width ?? source.bitmap?.width;
+  const height = source.height ?? source.bitmap?.height;
+  const data = source.data ?? source.bitmap?.data;
+
+  if (!width || !height || !data) return null;
+
+  const channelCount = data.length / (width * height);
+  if (![1, 2, 3, 4].includes(channelCount)) return null;
+  const channels = channelCount as 1 | 2 | 3 | 4;
+
+  const sharp = (await import("sharp")).default;
+  const png = await sharp(data, {
+      raw: {
+        width,
+        height,
+        channels,
+      },
+  })
+    .png()
+    .toBuffer();
+
+  const stored = await putFile(assetRef, png, "image/png");
+  return stored.url;
 }
 
 // ─── Main parser ──────────────────────────────────────────────────────────────
@@ -162,155 +418,182 @@ async function parsePDF(
   const title = typeof info.Title === "string" ? info.Title : "Untitled Document";
   const language = typeof info.Language === "string" ? info.Language : "en";
   const totalPages: number = pdf.numPages;
-
-  const allElements: DocumentElement[] = [];
-  const allFontSizes: number[] = [];
+  const OPS = pdfjsLib.OPS;
+  const pages: PageContent[] = [];
   let elementCounter = 0;
-  let readingOrderCounter = 0;
 
   const nextId = () => {
     elementCounter++;
     return `el_${String(elementCounter).padStart(4, "0")}`;
   };
 
-  // First pass — collect all font sizes for heading inference
-  for (let p = 1; p <= totalPages; p++) {
-    const page = await pdf.getPage(p);
-    const textContent = await page.getTextContent();
-    for (const item of textContent.items as TextItem[]) {
-      const fontSize = Math.abs(item.transform[3]);
-      if (fontSize > 0) allFontSizes.push(fontSize);
-    }
-  }
-
-  // Second pass — extract elements per page
+  // First pass — collect text and image events so heading inference can use
+  // font evidence from the whole document, not one page at a time.
   for (let p = 1; p <= totalPages; p++) {
     const page = await pdf.getPage(p);
     const viewport = page.getViewport({ scale: 1 });
-    const pageWidth = viewport.width;
+    const textContent = await page.getTextContent();
 
-    // ── Images ──────────────────────────────────────────────────────────────
-    const ops = await page.getOperatorList();
-    const OPS = pdfjsLib.OPS;
-    const imageOps = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject]);
+    const lines = extractTextLines(textContent.items as TextItem[]);
+    inferHeadingLevels(lines);
 
-    for (let i = 0; i < ops.fnArray.length; i++) {
-      if (imageOps.has(ops.fnArray[i])) {
-        readingOrderCounter++;
-        elementCounter++;
-        const assetRef = `images/${jobId}/img_${String(elementCounter).padStart(4, "0")}.png`;
+    const imageEvents: ImageEvent[] = [];
+    let imageCounter = 0;
 
-        // Extract the actual image data from the page object cache
-        let imageUrl: string | undefined;
-        try {
-          const imgName = ops.argsArray[i][0];
-          const imgObj = page.objs.get(imgName);
-          if (imgObj && imgObj.width && imgObj.height && imgObj.data) {
-            const sharp = (await import("sharp")).default;
-            const channels = imgObj.data.length / (imgObj.width * imgObj.height);
-            const png = await sharp(imgObj.data, {
-              raw: {
-                width: imgObj.width,
-                height: imgObj.height,
-                channels: channels >= 4 ? 4 : 3,
-              },
-            })
-              .png()
-              .toBuffer();
-            const stored = await putFile(assetRef, png, "image/png");
-            imageUrl = stored.url;
+    try {
+      const operatorList = await page.getOperatorList();
+      const matrixStack: number[][] = [[1, 0, 0, 1, 0, 0]];
+
+      for (let i = 0; i < operatorList.fnArray.length; i++) {
+        const fn = operatorList.fnArray[i];
+        const args = operatorList.argsArray[i] ?? [];
+
+        if (fn === OPS.save) {
+          matrixStack.push([...matrixStack[matrixStack.length - 1]]);
+        } else if (fn === OPS.restore && matrixStack.length > 1) {
+          matrixStack.pop();
+        } else if (fn === OPS.transform && Array.isArray(args[0])) {
+          const current = matrixStack[matrixStack.length - 1];
+          const next = args[0] as number[];
+          matrixStack[matrixStack.length - 1] = [
+            next[0] * current[0] + next[1] * current[2],
+            next[0] * current[1] + next[1] * current[3],
+            next[2] * current[0] + next[3] * current[2],
+            next[2] * current[1] + next[3] * current[3],
+            next[4] * current[0] + next[5] * current[2] + current[4],
+            next[4] * current[1] + next[5] * current[3] + current[5],
+          ];
+        } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
+          let source: ImageSource | undefined;
+
+          if (fn === OPS.paintInlineImageXObject) {
+            source = args[0] as ImageSource;
+          } else {
+            try {
+              source = page.objs.get(args[0]);
+            } catch {
+              console.warn(`Image object was not resolved on page ${p}: ${String(args[0])}`);
+              continue;
+            }
           }
-        } catch (imgErr) {
-          console.error(`Image extraction failed for el_${elementCounter}:`, imgErr);
-        }
 
+          if (source) {
+            imageCounter++;
+            const matrix = matrixStack[matrixStack.length - 1];
+            const top = Math.max(0, viewport.height - matrix[5]);
+
+            try {
+              const imageUrl = await extractImage(
+                source,
+                `images/${jobId}/img_${String(imageCounter).padStart(4, "0")}.png`
+              );
+
+              if (imageUrl) {
+                imageEvents.push({ assetRef: imageUrl, y: top });
+              }
+            } catch (error) {
+              console.warn(`Image extraction skipped on page ${p}:`, error);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`Operator list extraction skipped on page ${p}:`, error);
+    }
+
+    pages.push({
+      page: p,
+      width: viewport.width,
+      height: viewport.height,
+      lines,
+      imageEvents,
+    });
+  }
+
+  const allElements: DocumentElement[] = [];
+
+  // Keep the semantic hierarchy contiguous even when the PDF's visual styling
+  // implies a jump such as h1 to h3.
+  let previousHeadingLevel = 0;
+  for (const element of allElements) {
+    if (element.type !== "heading") continue;
+    element.level =
+      previousHeadingLevel === 0
+        ? 1
+        : Math.min(6, element.level > previousHeadingLevel ? previousHeadingLevel + 1 : element.level);
+    previousHeadingLevel = element.level;
+  }
+
+  // Second pass — merge text blocks and image events into one reading order.
+  for (const content of pages) {
+    const textBlocks = buildTextBlocks(content.lines, content.width);
+    const orderedEvents: Array<
+      | { kind: "text"; block: RawBlock; y: number }
+      | { kind: "image"; event: ImageEvent; y: number }
+    > = [
+      ...textBlocks.map((block) => ({ kind: "text" as const, block, y: block.top })),
+      ...content.imageEvents.map((event) => ({
+        kind: "image" as const,
+        event,
+        y: event.y,
+      })),
+    ].sort((a, b) => b.y - a.y || (a.kind === "text" ? a.block.x : 0) - (b.kind === "text" ? b.block.x : 0));
+
+    for (const event of orderedEvents) {
+      const id = nextId();
+
+      if (event.kind === "image") {
         allElements.push({
-          id: `el_${String(elementCounter).padStart(4, "0")}`,
+          id,
           type: "image",
-          asset_ref: assetRef,
-          image_url: imageUrl,
+          asset_ref: event.event.assetRef,
+          image_url: event.event.assetRef,
           alt_text: "",
           alt_text_source: "missing",
           is_decorative: null,
-          reading_order: readingOrderCounter,
-          page: p,
+          reading_order: allElements.length + 1,
+          page: content.page,
         });
-      }
-    }
-
-    // ── Text blocks ──────────────────────────────────────────────────────────
-    const textContent = await page.getTextContent();
-    const lines: Map<number, { items: TextItem[]; y: number }> = new Map();
-
-    for (const item of textContent.items as TextItem[]) {
-      if (!item.str.trim()) continue;
-      const y = Math.round(item.transform[5]);
-      if (!lines.has(y)) lines.set(y, { items: [], y });
-      lines.get(y)!.items.push(item);
-    }
-
-    // Convert lines to raw blocks, merging adjacent same-font lines into paragraphs
-    const rawBlocks: RawBlock[] = [];
-
-    for (const { items, y } of Array.from(lines.values()).sort((a, b) => b.y - a.y)) {
-      const text = items.map((i) => i.str).join(" ").trim();
-      if (!text) continue;
-
-      const fontSize = Math.abs(items[0].transform[3]);
-      const fontName = items[0].fontName;
-      const x = items[0].transform[4];
-      const w = items.reduce((sum, i) => sum + i.width, 0);
-      const { level, confidence } = inferHeadingLevel(fontSize, fontName, allFontSizes);
-
-      // Merge into previous paragraph if same column, not a heading
-      const last = rawBlocks[rawBlocks.length - 1];
-      if (
-        last &&
-        !level &&
-        !last.headingLevel &&
-        Math.abs(last.x - x) < pageWidth * 0.1
-      ) {
-        last.text += " " + text;
         continue;
       }
 
-      rawBlocks.push({
-        text,
-        x,
-        y: viewport.height - y, // flip y-axis (PDF origin is bottom-left)
-        w,
-        h: fontSize,
-        fontSize,
-        fontName,
-        headingLevel: level,
-        confidence,
-      });
-    }
+      const block = event.block;
+      const bbox = {
+        x: block.x,
+        y: content.height - block.top,
+        w: block.right - block.x,
+        h: block.height,
+      };
 
-    // Sort by column-aware reading order
-    const ordered = sortByReadingOrder(rawBlocks, pageWidth);
-
-    for (const block of ordered) {
-      readingOrderCounter++;
       if (block.headingLevel !== null) {
         allElements.push({
-          id: nextId(),
+          id,
           type: "heading",
           level: block.headingLevel,
           level_confidence: block.confidence,
-          text: block.text,
-          reading_order: readingOrderCounter,
-          page: p,
-          bbox: { x: block.x, y: block.y, w: block.w, h: block.h },
+          text: block.text ?? "",
+          reading_order: allElements.length + 1,
+          page: content.page,
+          bbox,
+        });
+      } else if (block.list) {
+        allElements.push({
+          id,
+          type: "list",
+          ordered: block.list.ordered,
+          items: block.list.items,
+          reading_order: allElements.length + 1,
+          page: content.page,
+          bbox,
         });
       } else {
         allElements.push({
-          id: nextId(),
+          id,
           type: "paragraph",
-          text: block.text,
-          reading_order: readingOrderCounter,
-          page: p,
-          bbox: { x: block.x, y: block.y, w: block.w, h: block.h },
+          text: block.text ?? "",
+          reading_order: allElements.length + 1,
+          page: content.page,
+          bbox,
         });
       }
     }
