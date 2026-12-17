@@ -34,7 +34,8 @@ export default function UploadZone() {
     .filter(Boolean)
     .join(" ");
 
-  async function handleSubmit() {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (!file) return;
     setUploading(true);
     setError(null);
