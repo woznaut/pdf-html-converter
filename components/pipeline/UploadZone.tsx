@@ -173,8 +173,21 @@ export default function UploadZone() {
           type="submit"
           className="button button-primary"
           disabled={!file || uploading}
+          aria-busy={uploading}
         >
-          {uploading ? "Uploading" : "Begin conversion"}
+          {uploading ? (
+            <>
+              Uploading
+              <span className="upload-dots" aria-hidden="true">
+                <span>.</span>
+                <span>.</span>
+                <span>.</span>
+              </span>
+              <span className="visually-hidden">Please wait.</span>
+            </>
+          ) : (
+            "Begin conversion"
+          )}
         </button>
       </div>
     </form>

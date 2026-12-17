@@ -51,6 +51,13 @@ interface TextItem {
   fontName: string;
   width: number;
   height: number;
+  hasEOL?: boolean;
+}
+
+interface MarkedContentItem {
+  type: "beginMarkedContent" | "beginMarkedContentProps" | "endMarkedContent";
+  id?: string | null;
+  tag?: string;
 }
 
 interface RawBlock {
@@ -76,6 +83,7 @@ interface RawLine {
   fontSize: number;
   fontName: string;
   bold: boolean;
+  tagged: boolean;
   headingLevel: number | null;
   headingConfidence: number;
 }
@@ -108,7 +116,9 @@ interface PageContent {
 
 interface PdfPage {
   getViewport(options: { scale: number }): { width: number; height: number };
-  getTextContent(): Promise<{ items: TextItem[] }>;
+  getTextContent(options?: { includeMarkedContent?: boolean }): Promise<{
+    items: Array<TextItem | MarkedContentItem>;
+  }>;
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[][] }>;
   objs: {
     get(name: unknown): { width?: number; height?: number; data?: Uint8Array } | undefined;
@@ -156,7 +166,13 @@ function normalizedItems(items: TextItem[]): { text: string; right: number } {
         gap > Math.max(1, fontSize * 0.12) &&
         !/^[.,;:!?)\]}]/.test(nextCharacter);
 
-      if (needsSeparator) text += gap > fontSize * 0.28 ? "  " : " ";
+      const previous = ordered[ordered.indexOf(item) - 1];
+      const isNewLine =
+        previous &&
+        Math.abs(previous.transform[5] - item.transform[5]) >
+          (Math.abs(previous.transform[3]) || 10) * 0.35;
+
+      if (needsSeparator || isNewLine) text += gap > fontSize * 0.28 ? "  " : " ";
     }
 
     if (!text) right = itemStart;
@@ -207,6 +223,68 @@ function normalizeLetterSpacedText(text: string): string {
     .trim();
 }
 
+function createRawLine(group: TextItem[], tagged = false): RawLine {
+  const primary = group.reduce((longest, item) =>
+    item.str.trim().length > longest.str.trim().length ? item : longest
+  );
+  const { text: rawText, right } = normalizedItems(group);
+  const text = normalizeLetterSpacedText(rawText);
+  const fontSize = Math.abs(primary.transform[3]) || primary.height || 10;
+  const baselines = group.map((item) => item.transform[5]);
+  const baselineSpan = tagged ? Math.max(...baselines) - Math.min(...baselines) : 0;
+
+  return {
+    text,
+    x: Math.min(...group.map((item) => item.transform[4])),
+    right,
+    y: Math.max(...baselines),
+    height: Math.max(fontSize, baselineSpan + fontSize),
+    fontSize,
+    fontName: primary.fontName,
+    bold: /bold|black|heavy/i.test(primary.fontName),
+    tagged,
+    headingLevel: null,
+    headingConfidence: 0,
+  };
+}
+
+function groupTaggedParagraphs(
+  items: Array<TextItem | MarkedContentItem>
+): RawLine[] {
+  const groups: TextItem[][] = [];
+  let current: TextItem[] | null = null;
+  let depth = 0;
+  let paragraphDepth = 0;
+
+  for (const item of items) {
+    if ("type" in item) {
+      if (item.type === "beginMarkedContentProps") {
+        depth++;
+
+        if (item.tag === "P" && !current) {
+          current = [];
+          paragraphDepth = depth;
+        }
+      } else if (item.type === "endMarkedContent") {
+        if (current && depth === paragraphDepth) {
+          groups.push(current);
+          current = null;
+        }
+
+        depth--;
+      }
+    } else if (current && item.str) {
+      current.push(item);
+    }
+  }
+
+  if (current) groups.push(current);
+
+  return groups
+    .filter((group) => group.some((item) => item.str.trim()))
+    .map((group) => createRawLine(group, true));
+}
+
 function extractTextLines(items: TextItem[]): RawLine[] {
   const orderedItems = [...items]
     .filter((item) => item.str.trim())
@@ -233,27 +311,7 @@ function extractTextLines(items: TextItem[]): RawLine[] {
     }
   }
 
-  return groups.map((group) => {
-    const primary = group.reduce((longest, item) =>
-      item.str.trim().length > longest.str.trim().length ? item : longest
-    );
-    const { text: rawText, right } = normalizedItems(group);
-    const text = normalizeLetterSpacedText(rawText);
-    const fontSize = Math.abs(primary.transform[3]) || primary.height || 10;
-
-    return {
-      text,
-      x: Math.min(...group.map((item) => item.transform[4])),
-      right,
-      y: primary.transform[5],
-      height: fontSize,
-      fontSize,
-      fontName: primary.fontName,
-      bold: /bold|black|heavy/i.test(primary.fontName),
-      headingLevel: null,
-      headingConfidence: 0,
-    };
-  });
+  return groups.map((group) => createRawLine(group, false));
 }
 
 function inferHeadingLevels(lines: RawLine[]): void {
@@ -333,23 +391,23 @@ function listMarker(text: string): { ordered: boolean; content: string } | null 
 
 function canMergeParagraph(
   block: RawBlock,
-  line: RawLine,
-  pageWidth: number
+  line: RawLine
 ): boolean {
   if (!block.text || block.headingLevel !== null || block.list) return false;
 
-  const leftTolerance = Math.max(8, pageWidth * 0.08);
   const verticalGap = Math.abs(block.bottom - line.y);
   const horizontalOverlap =
     line.right > block.x && block.right > line.x;
+  const adjacentStart =
+    Math.abs(line.x - block.right) <= Math.max(12, block.fontSize * 1.8);
+
   return (
-    Math.abs(line.x - block.x) <= leftTolerance &&
-    horizontalOverlap &&
-    verticalGap <= Math.max(block.fontSize, line.fontSize) * 1.9
+    (horizontalOverlap || adjacentStart) &&
+    verticalGap <= Math.max(block.fontSize, line.fontSize) * 2.2
   );
 }
 
-function buildTextBlocks(lines: RawLine[], pageWidth: number): RawBlock[] {
+function buildTextBlocks(lines: RawLine[]): RawBlock[] {
   const blocks: RawBlock[] = [];
 
   for (const line of [...lines].sort((a, b) => b.y - a.y || a.x - b.x)) {
@@ -395,7 +453,7 @@ function buildTextBlocks(lines: RawLine[], pageWidth: number): RawBlock[] {
     }
 
     const previous = blocks[blocks.length - 1];
-    if (previous && canMergeParagraph(previous, line, pageWidth)) {
+    if (previous && canMergeParagraph(previous, line)) {
       previous.text = appendLine(previous.text ?? "", line.text);
       previous.right = Math.max(previous.right, line.right);
       previous.bottom = line.y;
@@ -408,54 +466,30 @@ function buildTextBlocks(lines: RawLine[], pageWidth: number): RawBlock[] {
   return blocks;
 }
 
-function orderTextBlocks(blocks: RawBlock[], pageWidth: number): RawBlock[] {
-  const isFullWidthHeading = (block: RawBlock) =>
-    block.headingLevel !== null && block.right - block.x > pageWidth * 0.55;
+function buildColumnBlocks(lines: RawLine[], pageWidth: number): RawBlock[] {
+  const columnStarts: number[] = [];
+  const assigned = new Map<RawLine, number>();
+  const tolerance = Math.max(16, pageWidth * 0.04);
 
-  const bands: RawBlock[][] = [];
-  let columnBand: RawBlock[] = [];
+  for (const line of [...lines].sort((a, b) => a.x - b.x)) {
+    const columnIndex = columnStarts.findIndex(
+      (start) => Math.abs(start - line.x) <= tolerance
+    );
 
-  for (const block of blocks) {
-    if (isFullWidthHeading(block)) {
-      if (columnBand.length) {
-        bands.push(columnBand);
-        columnBand = [];
-      }
-      bands.push([block]);
+    if (columnIndex === -1) {
+      columnStarts.push(line.x);
+      assigned.set(line, columnStarts.length - 1);
     } else {
-      columnBand.push(block);
+      assigned.set(line, columnIndex);
     }
   }
 
-  if (columnBand.length) bands.push(columnBand);
+  const columns: RawLine[][] = Array.from({ length: columnStarts.length }, () => []);
+  for (const [line, columnIndex] of assigned) {
+    columns[columnIndex].push(line);
+  }
 
-  return bands.flatMap((band) => {
-    if (band.length === 1) return band;
-
-    const columnStarts: number[] = [];
-    const assigned = new Map<RawBlock, number>();
-    const tolerance = Math.max(16, pageWidth * 0.04);
-
-    for (const block of [...band].sort((a, b) => a.x - b.x)) {
-      const columnIndex = columnStarts.findIndex(
-        (start) => Math.abs(start - block.x) <= tolerance
-      );
-
-      if (columnIndex === -1) {
-        columnStarts.push(block.x);
-        assigned.set(block, columnStarts.length - 1);
-      } else {
-        assigned.set(block, columnIndex);
-      }
-    }
-
-    return [...band].sort(
-      (a, b) =>
-        (assigned.get(a) ?? 0) - (assigned.get(b) ?? 0) ||
-        b.top - a.top ||
-        a.x - b.x
-    );
-  });
+  return columns.flatMap((columnLines) => buildTextBlocks(columnLines));
 }
 
 async function extractImage(
@@ -528,9 +562,13 @@ async function parsePDF(
   for (let p = 1; p <= totalPages; p++) {
     const page = await pdf.getPage(p);
     const viewport = page.getViewport({ scale: 1 });
-    const textContent = await page.getTextContent();
-
-    const lines = extractTextLines(textContent.items as TextItem[]);
+    const textContent = await page.getTextContent({ includeMarkedContent: true });
+    const taggedLines = groupTaggedParagraphs(
+      textContent.items as Array<TextItem | MarkedContentItem>
+    );
+    const lines = taggedLines.length
+      ? taggedLines
+      : extractTextLines(textContent.items as TextItem[]);
     inferHeadingLevels(lines);
 
     const imageEvents: ImageEvent[] = [];
@@ -612,7 +650,7 @@ async function parsePDF(
 
   // Second pass — merge text blocks and image events into one reading order.
   for (const content of pages) {
-    const textBlocks = orderTextBlocks(buildTextBlocks(content.lines, content.width), content.width);
+    const textBlocks = buildColumnBlocks(content.lines, content.width);
     const imageQueue = [...content.imageEvents].sort((a, b) => b.y - a.y);
     const orderedEvents: Array<
       | { kind: "text"; block: RawBlock; y: number }
