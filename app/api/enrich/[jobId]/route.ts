@@ -18,7 +18,7 @@ export const maxDuration = 60;
  * Also checks colour contrast ratios and sets is_decorative hints.
  */
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ jobId: string }> }
 ) {
   const { jobId } = await params;
@@ -52,8 +52,13 @@ export async function POST(
       const el = needsAltText[i];
 
       try {
-        // Fetch the image from Blob storage
-        const imageUrl = `${process.env.BLOB_BASE_URL}/images/${jobId}/${el.asset_ref}`;
+        const baseUrl =
+          process.env.BLOB_BASE_URL ||
+          (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : new URL(req.url).origin);
+        const storedUrl = el.image_url ?? `/api/files/${el.asset_ref}`;
+        const imageUrl = storedUrl.startsWith("http")
+          ? storedUrl
+          : new URL(storedUrl, baseUrl).toString();
         const imageRes = await fetch(imageUrl);
 
         if (!imageRes.ok) {
@@ -145,7 +150,7 @@ Respond with ONLY the alt text string or DECORATIVE. No explanation.`,
     await setStage(jobId, "auditing", 82, "Enrichment complete — running WCAG audit");
 
     // Run audit inline (it's a fast static check)
-    const issues = auditDocument(job.document.elements);
+    const issues = auditDocument(updatedElements);
     await updateJob(jobId, { issues });
     await setStage(
       jobId,

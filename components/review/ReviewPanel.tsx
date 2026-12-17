@@ -283,9 +283,10 @@ export default function ReviewPanel({
 
   function handleAutoFix(issueId: string) {
     const issue = issues.find((item) => item.id === issueId);
-    if (!issue || !issue.element_id) return;
+    if (!issue) return;
 
     if (issue.message.includes("Heading level skips")) {
+      if (!issue.element_id) return;
       const match = issue.message.match(/skips from h(\d+) to h(\d+)/);
       if (match) {
         const previousLevel = Number.parseInt(match[1], 10);
@@ -299,9 +300,13 @@ export default function ReviewPanel({
         );
       }
     } else if (issue.message.includes("starts with h")) {
+      const firstHeading = elements.find((element) => element.type === "heading");
+      const targetId = issue.element_id ?? firstHeading?.id;
+      if (!targetId) return;
+
       setElements((prev) =>
         prev.map((element) =>
-          element.id === issue.element_id && element.type === "heading"
+          element.id === targetId && element.type === "heading"
             ? { ...element, level: 1, level_confidence: 1.0 }
             : element
         )

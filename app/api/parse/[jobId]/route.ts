@@ -93,6 +93,8 @@ interface ImageSource {
 
 interface ImageEvent {
   assetRef: string;
+  x: number;
+  right: number;
   y: number;
 }
 
@@ -154,7 +156,7 @@ function normalizedItems(items: TextItem[]): { text: string; right: number } {
         gap > Math.max(1, fontSize * 0.12) &&
         !/^[.,;:!?)\]}]/.test(nextCharacter);
 
-      if (needsSeparator) text += " ";
+      if (needsSeparator) text += gap > fontSize * 0.28 ? "  " : " ";
     }
 
     if (!text) right = itemStart;
@@ -162,7 +164,47 @@ function normalizedItems(items: TextItem[]): { text: string; right: number } {
     right = Math.max(right, itemEnd);
   }
 
-  return { text: text.replace(/\s+/g, " ").trim(), right };
+  return {
+    text: text
+      .replace(/[^\S\r\n]{2,}/g, "\u0000")
+      .replace(/[^\S\r\n]+/g, " ")
+      .replace(/\u0000/g, "  ")
+      .trim(),
+    right,
+  };
+}
+
+function normalizeLetterSpacedText(text: string): string {
+  return text
+    .split(/\s{2,}/)
+    .map((segment) => {
+      const tokens = segment.split(/\s+/).filter(Boolean);
+      const letterTokens = tokens.filter((token) => /^[A-Za-z0-9]$/.test(token));
+      if (letterTokens.length < 3 || letterTokens.length / tokens.length < 0.5) {
+        return tokens.join(" ");
+      }
+
+      const words: string[] = [];
+      let letters: string[] = [];
+
+      for (const token of tokens) {
+        if (/^[A-Za-z0-9]$/.test(token)) {
+          letters.push(token);
+        } else {
+          if (letters.length) {
+            words.push(letters.join(""));
+            letters = [];
+          }
+          words.push(token);
+        }
+      }
+
+      if (letters.length) words.push(letters.join(""));
+      return words.join(" ");
+    })
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function extractTextLines(items: TextItem[]): RawLine[] {
@@ -195,7 +237,8 @@ function extractTextLines(items: TextItem[]): RawLine[] {
     const primary = group.reduce((longest, item) =>
       item.str.trim().length > longest.str.trim().length ? item : longest
     );
-    const { text, right } = normalizedItems(group);
+    const { text: rawText, right } = normalizedItems(group);
+    const text = normalizeLetterSpacedText(rawText);
     const fontSize = Math.abs(primary.transform[3]) || primary.height || 10;
 
     return {
@@ -365,6 +408,56 @@ function buildTextBlocks(lines: RawLine[], pageWidth: number): RawBlock[] {
   return blocks;
 }
 
+function orderTextBlocks(blocks: RawBlock[], pageWidth: number): RawBlock[] {
+  const isFullWidthHeading = (block: RawBlock) =>
+    block.headingLevel !== null && block.right - block.x > pageWidth * 0.55;
+
+  const bands: RawBlock[][] = [];
+  let columnBand: RawBlock[] = [];
+
+  for (const block of blocks) {
+    if (isFullWidthHeading(block)) {
+      if (columnBand.length) {
+        bands.push(columnBand);
+        columnBand = [];
+      }
+      bands.push([block]);
+    } else {
+      columnBand.push(block);
+    }
+  }
+
+  if (columnBand.length) bands.push(columnBand);
+
+  return bands.flatMap((band) => {
+    if (band.length === 1) return band;
+
+    const columnStarts: number[] = [];
+    const assigned = new Map<RawBlock, number>();
+    const tolerance = Math.max(16, pageWidth * 0.04);
+
+    for (const block of [...band].sort((a, b) => a.x - b.x)) {
+      const columnIndex = columnStarts.findIndex(
+        (start) => Math.abs(start - block.x) <= tolerance
+      );
+
+      if (columnIndex === -1) {
+        columnStarts.push(block.x);
+        assigned.set(block, columnStarts.length - 1);
+      } else {
+        assigned.set(block, columnIndex);
+      }
+    }
+
+    return [...band].sort(
+      (a, b) =>
+        (assigned.get(a) ?? 0) - (assigned.get(b) ?? 0) ||
+        b.top - a.top ||
+        a.x - b.x
+    );
+  });
+}
+
 async function extractImage(
   source: ImageSource,
   assetRef: string
@@ -415,7 +508,10 @@ async function parsePDF(
     .getMetadata()
     .catch((): { info?: Record<string, unknown> } => ({ info: {} }));
   const info = metadata.info ?? {};
-  const title = typeof info.Title === "string" ? info.Title : "Untitled Document";
+  let title =
+    typeof info.Title === "string" && info.Title.trim()
+      ? info.Title
+      : "Untitled Document";
   const language = typeof info.Language === "string" ? info.Language : "en";
   const totalPages: number = pdf.numPages;
   const OPS = pdfjsLib.OPS;
@@ -481,15 +577,17 @@ async function parsePDF(
             imageCounter++;
             const matrix = matrixStack[matrixStack.length - 1];
             const top = Math.max(0, viewport.height - matrix[5]);
+            const left = matrix[4];
+            const right = matrix[4] + (source.width ?? 0) * matrix[0];
 
             try {
               const imageUrl = await extractImage(
                 source,
-                `images/${jobId}/img_${String(imageCounter).padStart(4, "0")}.png`
+                `images/${jobId}/img_p${p}_${String(imageCounter).padStart(4, "0")}.png`
               );
 
               if (imageUrl) {
-                imageEvents.push({ assetRef: imageUrl, y: top });
+                imageEvents.push({ assetRef: imageUrl, x: left, right, y: top });
               }
             } catch (error) {
               console.warn(`Image extraction skipped on page ${p}:`, error);
@@ -512,32 +610,26 @@ async function parsePDF(
 
   const allElements: DocumentElement[] = [];
 
-  // Keep the semantic hierarchy contiguous even when the PDF's visual styling
-  // implies a jump such as h1 to h3.
-  let previousHeadingLevel = 0;
-  for (const element of allElements) {
-    if (element.type !== "heading") continue;
-    element.level =
-      previousHeadingLevel === 0
-        ? 1
-        : Math.min(6, element.level > previousHeadingLevel ? previousHeadingLevel + 1 : element.level);
-    previousHeadingLevel = element.level;
-  }
-
   // Second pass — merge text blocks and image events into one reading order.
   for (const content of pages) {
-    const textBlocks = buildTextBlocks(content.lines, content.width);
+    const textBlocks = orderTextBlocks(buildTextBlocks(content.lines, content.width), content.width);
+    const imageQueue = [...content.imageEvents].sort((a, b) => b.y - a.y);
     const orderedEvents: Array<
       | { kind: "text"; block: RawBlock; y: number }
       | { kind: "image"; event: ImageEvent; y: number }
-    > = [
-      ...textBlocks.map((block) => ({ kind: "text" as const, block, y: block.top })),
-      ...content.imageEvents.map((event) => ({
-        kind: "image" as const,
-        event,
-        y: event.y,
-      })),
-    ].sort((a, b) => b.y - a.y || (a.kind === "text" ? a.block.x : 0) - (b.kind === "text" ? b.block.x : 0));
+    > = [];
+
+    for (const block of textBlocks) {
+      while (imageQueue.length && imageQueue[0].y > block.top) {
+        const event = imageQueue.shift()!;
+        orderedEvents.push({ kind: "image", event, y: event.y });
+      }
+      orderedEvents.push({ kind: "text", block, y: block.top });
+    }
+
+    for (const event of imageQueue) {
+      orderedEvents.push({ kind: "image", event, y: event.y });
+    }
 
     for (const event of orderedEvents) {
       const id = nextId();
@@ -596,6 +688,25 @@ async function parsePDF(
           bbox,
         });
       }
+    }
+  }
+
+  // Keep the semantic hierarchy contiguous even when the PDF's visual styling
+  // implies a jump such as h1 to h3.
+  let previousHeadingLevel = 0;
+  for (const element of allElements) {
+    if (element.type !== "heading") continue;
+    element.level =
+      previousHeadingLevel === 0
+        ? 1
+        : Math.min(6, element.level > previousHeadingLevel ? previousHeadingLevel + 1 : element.level);
+    previousHeadingLevel = element.level;
+  }
+
+  if (title === "Untitled Document") {
+    const firstHeading = allElements.find((element) => element.type === "heading");
+    if (firstHeading?.type === "heading" && firstHeading.text.trim()) {
+      title = firstHeading.text;
     }
   }
 
