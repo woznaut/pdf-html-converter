@@ -28,29 +28,6 @@ guessing is not enough.
 6. **Export**: download the HTML, extracted images, and an axe-core audit
    report as a ZIP, or copy the HTML straight to the clipboard.
 
-## Before and after
-
-Real documents converted by the tool. The original PDF is on the left; the
-accessible HTML output is on the right.
-
-### Acknowledgment of Notice of Privacy Practices
-
-| Before (PDF) | After (HTML) |
-| --- | --- |
-| <img src="docs/screenshots/before-privacy-acknowledgment.jpg" alt="Before: the original Acknowledgment of Notice of Privacy Practices form as a PDF" width="400" /> | <img src="docs/screenshots/after-privacy-acknowledgment.jpg" alt="After: the same acknowledgment form rebuilt as accessible semantic HTML" width="400" /> |
-
-### Community Guidelines
-
-| Before (PDF) | After (HTML) |
-| --- | --- |
-| <img src="docs/screenshots/before-community-guidelines.jpg" alt="Before: the original UC San Diego Student Health and Well-Being Community Guidelines PDF" width="400" /> | <img src="docs/screenshots/after-community-guidelines.jpg" alt="After: the same Community Guidelines rebuilt as accessible semantic HTML" width="400" /> |
-
-### School of Arts and Humanities
-
-| Before (PDF) | After (HTML) |
-| --- | --- |
-| <img src="docs/screenshots/before-arts-humanities.jpg" alt="Before: the original School of Arts and Humanities flyer as a PDF" width="400" /> | <img src="docs/screenshots/after-arts-humanities.jpg" alt="After: the same School of Arts and Humanities page rebuilt as accessible semantic HTML" width="400" /> |
-
 ## Tech stack
 
 - **Framework**: Next.js 16 (App Router, TypeScript)
